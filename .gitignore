@@ -1,1 +1,25 @@
 stock/*
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Env / secrets
+.env
+.env.*
+
+# Node / frontend tooling (if a bundler is introduced later)
+node_modules/
+
+# Generated screening/backtest output (regenerate via screaning1.py / sceaning2.py / kabu.ipynb)
+results/
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
