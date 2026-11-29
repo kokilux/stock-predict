@@ -41,16 +41,28 @@ def synthetic_ohlcv(ticker: str, n_days: int = 260, base_price: float = 2000.0) 
     the simulated chart (clearly labelled as SIMULATED in the UI).
     """
     metrics = get_metrics(ticker) or {}
-    daily_drift = metrics.get("avg_return", 0.0003) or 0.0003
+    # NOTE: an earlier version of this function used `avg_return` (the mean
+    # return of a ~5-trading-day round trip in backtest_metrics.json) as a
+    # *daily* drift. That silently inflated annualised growth ~5x and, once
+    # compounded over a few hundred days, produced absurd buy-and-hold
+    # returns (several hundred percent) and degenerate near-zero-volatility
+    # Sharpe blow-ups when comparing strategies — see STRATEGIES.md. Deriving
+    # the daily log-drift from this ticker's real backtested CAGR instead
+    # keeps the simulated series in a plausible range. CAGR is clipped
+    # because a handful of tickers in backtest_metrics.json have extreme
+    # values (n_trades was small / regime-specific) that are not
+    # representative of a "typical" year.
+    cagr = metrics.get("cagr", 0.03)
+    cagr = 0.03 if cagr is None or cagr != cagr else cagr
+    cagr = max(-0.6, min(0.6, cagr))
+    daily_drift = math.log(1 + cagr) / TRADING_DAYS_PER_YEAR
+
     ann_vol = metrics.get("ann_vol", 0.30) or 0.30
     daily_vol = max(ann_vol, 0.05) / math.sqrt(TRADING_DAYS_PER_YEAR)
 
     rng = np.random.RandomState(_seed_for(ticker) % (2**32 - 1))
     shocks = rng.normal(loc=daily_drift, scale=daily_vol, size=n_days)
-    # Mean-reverting nudge so prices don't wander off to absurd levels over
-    # a long synthetic window.
     log_prices = np.cumsum(shocks)
-    log_prices -= np.linspace(0, log_prices[-1] * 0.3, n_days)
     close = base_price * np.exp(log_prices - log_prices[0])
 
     intraday_noise = rng.uniform(0.003, 0.018, n_days)

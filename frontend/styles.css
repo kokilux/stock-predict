@@ -115,10 +115,12 @@ html, body {
 .grid {
   display: grid;
   grid-template-columns: 300px 1fr 320px;
+  grid-template-rows: auto 1fr;
   gap: 14px;
   padding: 14px;
   min-height: calc(100vh - 110px);
 }
+.strategy-bar-panel { grid-column: 1 / -1; }
 .panel {
   background: linear-gradient(180deg, rgba(10,32,40,0.55), rgba(4,10,14,0.65));
   border: 1px solid var(--panel-border);
@@ -206,6 +208,63 @@ html, body {
 .corner.tr { top: 6px; right: 6px; border-left: none; border-bottom: none; }
 .corner.bl { bottom: 6px; left: 6px; border-right: none; border-top: none; }
 .corner.br { bottom: 6px; right: 6px; border-left: none; border-top: none; }
+
+/* --- strategy selector --- */
+.strategy-bar {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.strategy-card {
+  flex: 0 0 210px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+  background: rgba(255,255,255,0.02);
+  transition: border-color 0.15s, background 0.15s, transform 0.1s;
+  position: relative;
+}
+.strategy-card:hover { background: rgba(46,243,255,0.06); transform: translateY(-1px); }
+.strategy-card.active {
+  border-color: var(--cyan);
+  background: rgba(46,243,255,0.1);
+  box-shadow: 0 0 14px rgba(46,243,255,0.25);
+}
+.strategy-card .sv-badge {
+  position: absolute; top: 8px; right: 8px;
+  font-size: 9px; padding: 2px 6px; border-radius: 10px;
+  letter-spacing: 0.06em; border: 1px solid currentColor;
+}
+.strategy-card .sv-badge.recommended { color: var(--green); }
+.strategy-card .sv-badge.conditional { color: var(--amber); }
+.strategy-card .sv-badge.not_recommended { color: var(--red); }
+.strategy-card .sv-badge.insufficient_signal { color: var(--muted); }
+.strategy-card .sc-name { font-size: 13px; color: var(--text); margin-right: 50px; display: block; }
+.strategy-card .sc-desc { font-size: 10px; color: var(--muted); display: block; margin-top: 4px; line-height: 1.4; height: 42px; overflow: hidden; }
+.strategy-card .sc-stats { display: flex; gap: 10px; margin-top: 8px; font-size: 10px; }
+.strategy-card .sc-stats b { color: var(--text); display: block; font-size: 13px; }
+.strategy-card .sc-stats b.pos { color: var(--green); }
+.strategy-card .sc-stats b.neg { color: var(--red); }
+.strategy-card .star { color: var(--green); margin-right: 4px; }
+
+/* --- strategy result bar (center panel, selected ticker) --- */
+.strategy-result-bar {
+  display: flex; gap: 14px; flex-wrap: wrap; font-size: 11px; color: var(--muted);
+  border: 1px dashed var(--panel-border); border-radius: 6px; padding: 6px 10px; margin-bottom: 8px;
+}
+.strategy-result-bar b { color: var(--cyan); }
+.strategy-result-bar .pos { color: var(--green); }
+.strategy-result-bar .neg { color: var(--red); }
+
+.chart-legend-markers {
+  display: flex; gap: 16px; font-size: 10px; color: var(--muted); margin-top: 4px; justify-content: flex-end;
+}
+.chart-legend-markers .mk { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+.chart-legend-markers .mk.entry { background: var(--cyan); }
+.chart-legend-markers .mk.exit-win { background: var(--green); }
+.chart-legend-markers .mk.exit-loss { background: var(--red); }
 
 /* --- screener --- */
 .screener-updated { font-size: 10px; color: var(--muted); margin-bottom: 8px; }

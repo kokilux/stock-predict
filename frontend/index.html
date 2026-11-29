@@ -29,6 +29,12 @@
 
 <main class="grid">
 
+  <!-- STRATEGY SELECTOR: full width, spans all 3 columns -->
+  <section class="panel strategy-bar-panel">
+    <div class="panel-title">投資戦略セレクター <span class="hint">// BACKTESTED STRATEGY ARRAY — 詳細は STRATEGIES.md</span></div>
+    <div class="strategy-bar" id="strategy-bar"></div>
+  </section>
+
   <!-- LEFT: market pulse + stats -->
   <section class="panel left-panel">
     <div class="panel-title">MARKET PULSE <span class="hint">// UNIVERSE AI SCAN</span></div>
@@ -79,11 +85,17 @@
       </div>
       <div class="ticker-price" id="ticker-price">----</div>
     </div>
+    <div class="strategy-result-bar" id="strategy-result-bar"></div>
 
     <div class="chart-area">
       <canvas id="candles" height="340"></canvas>
       <canvas id="rsi-chart" height="90"></canvas>
       <canvas id="macd-chart" height="90"></canvas>
+    </div>
+    <div class="chart-legend-markers">
+      <span><i class="mk entry"></i>エントリー</span>
+      <span><i class="mk exit-win"></i>イグジット(勝)</span>
+      <span><i class="mk exit-loss"></i>イグジット(負)</span>
     </div>
 
     <div class="corner tl"></div><div class="corner tr"></div>
@@ -92,7 +104,7 @@
 
   <!-- RIGHT: AI screener -->
   <section class="panel right-panel">
-    <div class="panel-title">AI スクリーナー <span class="hint">// TOP CONFIDENCE</span></div>
+    <div class="panel-title">AI スクリーナー <span class="hint" id="screener-strategy-hint">// TOP CONFIDENCE</span></div>
     <div class="screener-updated" id="screener-updated">updated --</div>
     <div class="screener-list" id="screener-list"></div>
   </section>
@@ -106,6 +118,7 @@
   投資助言ではありません。
 </footer>
 
+<script src="api.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -4,7 +4,9 @@ import pytest
 
 from app.backtest import (
     BacktestConfig,
+    buy_and_hold_return,
     compute_performance_metrics,
+    run_signal_backtest,
     run_weekly_backtest,
     simulate_weekly_trade_series,
 )
@@ -77,3 +79,44 @@ def test_run_weekly_backtest_short_history_returns_empty():
     df = _flat_df(3)
     cfg = BacktestConfig(weekly_horizon_days=5)
     assert run_weekly_backtest(df, cfg) == {}
+
+
+def test_run_signal_backtest_no_signal_gives_zero_trades():
+    df = _flat_df(40)
+    signal = pd.Series(False, index=df.index)
+    cfg = BacktestConfig(weekly_horizon_days=5)
+    result = run_signal_backtest(df, signal, cfg)
+    assert result["n_trades"] == 0
+    assert result["trades"] == []
+    assert np.isnan(result["sharpe"])
+
+
+def test_run_signal_backtest_single_signal_matches_manual_trade():
+    df = _flat_df(20)
+    df.loc[df.index[5], "High"] = 115
+    signal = pd.Series(False, index=df.index)
+    signal.iloc[0] = True
+    cfg = BacktestConfig(weekly_horizon_days=5, take_profit_pct=0.10, stop_loss_pct=0.05, cost_bps=0)
+    result = run_signal_backtest(df, signal, cfg)
+    assert result["n_trades"] == 1
+    assert result["wins"] == 1
+    assert result["trades"][0]["ret"] == pytest.approx(0.10)
+    assert result["trades"][0]["entry_idx"] == 1
+
+
+def test_run_signal_backtest_is_non_overlapping():
+    # Two signals close together: the 2nd should be skipped until the 1st trade exits.
+    df = _flat_df(40)
+    signal = pd.Series(False, index=df.index)
+    signal.iloc[0] = True
+    signal.iloc[2] = True  # still inside the first trade's holding window
+    cfg = BacktestConfig(weekly_horizon_days=5, cost_bps=0)
+    result = run_signal_backtest(df, signal, cfg)
+    assert result["n_trades"] == 1
+
+
+def test_buy_and_hold_return_matches_simple_formula():
+    df = _flat_df(10, price=100.0)
+    df["Close"] = [100, 101, 102, 103, 104, 105, 106, 107, 108, 110]
+    ret = buy_and_hold_return(df)
+    assert ret == pytest.approx((110 - 100) / 100)

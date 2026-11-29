@@ -22,6 +22,15 @@ import pandas as pd
 
 TRADING_DAYS_PER_YEAR = 252
 
+# Below this annualised-volatility floor, Sharpe is treated as unreliable
+# (NaN) rather than reported as a finite-but-enormous number. With a small
+# number of trades, sample variance can be *very* small by chance even
+# though it's not exactly zero, which otherwise produces Sharpe ratios in
+# the thousands/millions — technically "correct" arithmetic but not a
+# meaningful statistic. See STRATEGIES.md for the backtest run that
+# surfaced this.
+MIN_RELIABLE_ANN_VOL = 0.02
+
 
 @dataclass
 class BacktestConfig:
@@ -81,7 +90,10 @@ def compute_performance_metrics(returns: List[float], days_per_trade: int) -> Di
     cagr = float((1 + cumulative) ** (1 / years) - 1) if years > 0 else float("nan")
 
     ann_vol = float(arr.std(ddof=1) * math.sqrt(TRADING_DAYS_PER_YEAR / days_per_trade)) if len(arr) > 1 else 0.0
-    sharpe = float((arr.mean() * (TRADING_DAYS_PER_YEAR / days_per_trade)) / ann_vol) if ann_vol > 0 else float("nan")
+    if ann_vol > MIN_RELIABLE_ANN_VOL:
+        sharpe = float((arr.mean() * (TRADING_DAYS_PER_YEAR / days_per_trade)) / ann_vol)
+    else:
+        sharpe = float("nan")
 
     win_rate = float((arr > 0).sum() / len(arr))
     avg_ret = float(arr.mean())
@@ -103,7 +115,13 @@ def compute_performance_metrics(returns: List[float], days_per_trade: int) -> Di
 
 
 def run_weekly_backtest(df: pd.DataFrame, cfg: BacktestConfig) -> Dict[str, float]:
-    """Run the rolling, non-overlapping weekly backtest for a single ticker."""
+    """Run the rolling, non-overlapping weekly backtest for a single ticker.
+
+    This is the original kabu.ipynb benchmark: it enters on a fixed calendar
+    grid regardless of any signal, and is kept as a "what does this ticker's
+    volatility/drift look like if you traded it every N days" reference.
+    Use ``run_signal_backtest`` to evaluate an actual strategy.
+    """
     df = df.dropna().reset_index(drop=True)
     step = cfg.weekly_horizon_days
     if len(df) < step + 2:
@@ -123,3 +141,60 @@ def run_weekly_backtest(df: pd.DataFrame, cfg: BacktestConfig) -> Dict[str, floa
     perf["n_trades"] = len(returns)
     perf["wins"] = wins
     return perf
+
+
+def run_signal_backtest(df: pd.DataFrame, signal: pd.Series, cfg: BacktestConfig) -> Dict:
+    """Backtest a strategy whose entries are gated by ``signal`` (bool Series).
+
+    Non-overlapping: once a trade is opened on bar ``i`` (next bar's open),
+    we skip scanning for new signals until that trade has exited. This
+    mirrors how a single-position day/swing trader would actually use the
+    signal, and keeps the comparison between strategies about *signal
+    quality* rather than capital allocation across concurrent positions.
+
+    Returns a metrics dict (same shape as ``run_weekly_backtest``) plus a
+    ``trades`` list of ``{entry_idx, exit_idx, ret, win}`` so callers can
+    plot entry/exit markers on a chart.
+    """
+    df = df.reset_index(drop=True)
+    # Align by position (not by label) since both come from the same source
+    # frame in the same order; a label-based reindex would silently turn
+    # into all-False once df's index has been reset above.
+    signal = pd.Series(signal).reset_index(drop=True).fillna(False).astype(bool)
+    n = len(df)
+
+    returns: List[float] = []
+    wins = 0
+    trades: List[dict] = []
+
+    i = 0
+    while i < n - 1:
+        if bool(signal.iloc[i]):
+            ret, win = simulate_weekly_trade_series(df, i, cfg)
+            exit_index = min(n - 1, i + 1 + cfg.weekly_horizon_days)
+            returns.append(ret)
+            wins += int(win)
+            trades.append({"entry_idx": i + 1, "exit_idx": exit_index, "ret": ret, "win": win})
+            i = exit_index + 1
+        else:
+            i += 1
+
+    if not returns:
+        return {"cumulative_return": float("nan"), "cagr": float("nan"), "ann_vol": float("nan"),
+                "sharpe": float("nan"), "win_rate": float("nan"), "avg_return": float("nan"),
+                "max_drawdown": float("nan"), "n_trades": 0, "wins": 0, "trades": []}
+
+    perf = compute_performance_metrics(returns, cfg.weekly_horizon_days)
+    perf["n_trades"] = len(returns)
+    perf["wins"] = wins
+    perf["trades"] = trades
+    return perf
+
+
+def buy_and_hold_return(df: pd.DataFrame) -> float:
+    """Simple benchmark: total return of holding the whole series, for
+    comparison against the active strategies in the dashboard."""
+    df = df.dropna()
+    if len(df) < 2:
+        return float("nan")
+    return float(df["Close"].iloc[-1] / df["Close"].iloc[0] - 1)

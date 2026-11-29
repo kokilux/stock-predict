@@ -2,7 +2,9 @@
 
 Endpoints are intentionally small and typed so the frontend HUD can poll /
 stream them cheaply. See module docstrings in market_sim.py for why prices
-are simulated rather than fetched live from Yahoo Finance in this sandbox.
+are simulated rather than fetched live from Yahoo Finance in this sandbox,
+and STRATEGIES.md for how the per-strategy backtest comparison below was
+used to decide which strategies get a "recommended" badge.
 """
 from __future__ import annotations
 
@@ -12,15 +14,17 @@ import time
 from pathlib import Path
 from typing import Dict, List
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from .backtest import BacktestConfig, buy_and_hold_return, run_signal_backtest
 from .backtest_store import get_metrics, market_pulse
 from .indicators import bollinger_bands, macd, rsi, sma
 from .market_sim import next_tick, synthetic_ohlcv
 from .scoring import score_stock
+from .strategies import STRATEGIES, build_indicator_frame
 from .universe import load_prime_universe, ticker_lookup
 
 logging.basicConfig(level=logging.INFO)
@@ -37,78 +41,164 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+N_DAYS = 500  # ~2 trading years; long enough for a meaningful per-strategy backtest
+DEFAULT_STRATEGY = "macd_bullish_cross"  # see STRATEGIES.md
+
 # ---------------------------------------------------------------------------
-# In-memory, periodically refreshed "AI screener" ranking cache.
+# In-memory, periodically refreshed multi-strategy screener cache.
 # ---------------------------------------------------------------------------
-_SCREENER_CACHE: Dict[str, dict] = {"updated_at": 0, "rows": []}
-_SCREENER_SAMPLE_SIZE = 250  # keep the demo snappy; see IMPROVEMENTS.md
-_REFRESH_INTERVAL_SEC = 45
+_CACHE: Dict[str, dict] = {"updated_at": 0, "strategies": {}}
+_SCREENER_SAMPLE_SIZE = 220  # keep the demo snappy; full-universe numbers live in STRATEGIES.md
+_REFRESH_INTERVAL_SEC = 60
+_MIN_TRADES_FOR_AGGREGATE = 3
 
 
-def _build_screener_rows() -> List[dict]:
+def _verdict_for(avg_sharpe: float, coverage_ratio: float) -> str:
+    if coverage_ratio < 0.3:
+        return "insufficient_signal"
+    if avg_sharpe != avg_sharpe:  # NaN
+        return "insufficient_signal"
+    if avg_sharpe > 0.2:
+        return "recommended"
+    if avg_sharpe > 0:
+        return "conditional"
+    return "not_recommended"
+
+
+_VERDICT_JA = {
+    "recommended": "推奨: 十分なカバレッジとプラスのリスク調整後リターン",
+    "conditional": "条件付き: リスク調整後リターンはプラスだが発火頻度が低い",
+    "not_recommended": "非推奨: 現行パラメータでは平均シャープレシオがマイナス",
+    "insufficient_signal": "判定不能: シグナル発生銘柄数が少なすぎる",
+}
+
+
+def _build_strategy_cache() -> dict:
     universe = load_prime_universe()
-    # Bias the sample towards names that already have real backtest history
-    # so the dashboard's "top picks" correspond to real repo data.
-    sample = universe[:_SCREENER_SAMPLE_SIZE]
-    rows = []
+    sample = [t for t in universe[:_SCREENER_SAMPLE_SIZE]]
+
+    per_strategy_rows: Dict[str, list] = {sid: [] for sid in STRATEGIES}
+    per_strategy_agg: Dict[str, dict] = {sid: {"sharpe": [], "cagr": [], "win_rate": []} for sid in STRATEGIES}
+
     for info in sample:
         ticker = info["ticker"]
         bt = get_metrics(ticker)
         if bt is None:
             continue
-        df = synthetic_ohlcv(ticker)
+        df = synthetic_ohlcv(ticker, n_days=N_DAYS)
+        frame = build_indicator_frame(df)
         score = score_stock(df)
         last_close = float(df["Close"].iloc[-1])
         prev_close = float(df["Close"].iloc[-2])
         change_pct = (last_close - prev_close) / prev_close * 100
-
-        sharpe = bt.get("sharpe") or 0.0
-        sharpe_norm = max(0.0, min(1.0, (sharpe + 1) / 3))  # roughly map [-1,2] -> [0,1]
         momentum_norm = max(0.0, min(1.0, score.total / 10.0))
-        ai_confidence = round(100 * (0.55 * momentum_norm + 0.45 * sharpe_norm), 1)
 
-        rows.append(
-            {
-                "ticker": ticker,
-                "name": info["name"],
-                "sector": info["sector_33"],
-                "price": round(last_close, 1),
-                "change_pct": round(change_pct, 2),
-                "score": round(score.total, 2),
-                "rsi": round(score.rsi_value, 1),
-                "trend_up": score.trend_up,
-                "ai_confidence": ai_confidence,
-                "backtest": {
-                    "sharpe": round(bt.get("sharpe", 0.0), 3),
-                    "cagr": round(bt.get("cagr", 0.0) * 100, 2),
-                    "win_rate": round(bt.get("win_rate", 0.0) * 100, 1),
-                    "max_drawdown": round(bt.get("max_drawdown", 0.0) * 100, 1),
-                    "n_trades": bt.get("n_trades", 0),
-                },
-            }
-        )
-    rows.sort(key=lambda r: r["ai_confidence"], reverse=True)
-    return rows
+        for sid, strat in STRATEGIES.items():
+            signal = strat.signal_fn(frame)
+            cfg = BacktestConfig(
+                weekly_horizon_days=strat.horizon_days,
+                stop_loss_pct=strat.stop_loss_pct,
+                take_profit_pct=strat.take_profit_pct,
+            )
+            res = run_signal_backtest(df, signal, cfg)
+            n_trades = res.get("n_trades", 0)
+
+            sharpe = res.get("sharpe", float("nan"))
+            win_rate = res.get("win_rate", float("nan"))
+            sharpe_norm = 0.5 if sharpe != sharpe else max(0.0, min(1.0, (sharpe + 1) / 3))
+            winrate_norm = 0.5 if win_rate != win_rate else win_rate
+            trade_confidence = min(1.0, n_trades / 8.0)
+            ai_confidence = round(100 * trade_confidence * (0.4 * sharpe_norm + 0.3 * winrate_norm + 0.3 * momentum_norm), 1)
+
+            if n_trades >= _MIN_TRADES_FOR_AGGREGATE:
+                per_strategy_agg[sid]["sharpe"].append(sharpe)
+                per_strategy_agg[sid]["cagr"].append(res.get("cagr", float("nan")))
+                per_strategy_agg[sid]["win_rate"].append(win_rate)
+
+            per_strategy_rows[sid].append(
+                {
+                    "ticker": ticker,
+                    "name": info["name"],
+                    "sector": info["sector_33"],
+                    "price": round(last_close, 1),
+                    "change_pct": round(change_pct, 2),
+                    "ai_confidence": ai_confidence,
+                    "active_signal": bool(signal.iloc[-1]) if len(signal) else False,
+                    "backtest": {
+                        "sharpe": None if sharpe != sharpe else round(sharpe, 3),
+                        "cagr": None if res.get("cagr") != res.get("cagr") else round(res["cagr"] * 100, 2),
+                        "win_rate": None if win_rate != win_rate else round(win_rate * 100, 1),
+                        "max_drawdown": None
+                        if res.get("max_drawdown") != res.get("max_drawdown")
+                        else round(res["max_drawdown"] * 100, 1),
+                        "n_trades": n_trades,
+                    },
+                }
+            )
+
+    strategies_out = {}
+    best_sid, best_sharpe = None, float("-inf")
+    for sid, agg in per_strategy_agg.items():
+        sh = [x for x in agg["sharpe"] if x == x]
+        cg = [x for x in agg["cagr"] if x == x]
+        wr = [x for x in agg["win_rate"] if x == x]
+        coverage = len(sh)
+        coverage_ratio = coverage / len(sample) if sample else 0.0
+        avg_sharpe = sum(sh) / len(sh) if sh else float("nan")
+        avg_cagr = sum(cg) / len(cg) if cg else float("nan")
+        avg_win_rate = sum(wr) / len(wr) if wr else float("nan")
+        verdict = _verdict_for(avg_sharpe, coverage_ratio)
+
+        strat = STRATEGIES[sid]
+        strategies_out[sid] = {
+            "id": sid,
+            "name_ja": strat.name_ja,
+            "description_ja": strat.description_ja,
+            "stop_loss_pct": strat.stop_loss_pct,
+            "take_profit_pct": strat.take_profit_pct,
+            "horizon_days": strat.horizon_days,
+            "aggregate": {
+                "coverage": coverage,
+                "sample_size": len(sample),
+                "avg_sharpe": None if avg_sharpe != avg_sharpe else round(avg_sharpe, 3),
+                "avg_cagr_pct": None if avg_cagr != avg_cagr else round(avg_cagr * 100, 1),
+                "avg_win_rate_pct": None if avg_win_rate != avg_win_rate else round(avg_win_rate * 100, 1),
+            },
+            "verdict": verdict,
+            "verdict_ja": _VERDICT_JA[verdict],
+            "recommended": False,
+            "rows": sorted(per_strategy_rows[sid], key=lambda r: r["ai_confidence"], reverse=True),
+        }
+        if verdict == "recommended" and avg_sharpe > best_sharpe:
+            best_sid, best_sharpe = sid, avg_sharpe
+
+    if best_sid:
+        strategies_out[best_sid]["recommended"] = True
+
+    return {"updated_at": time.time(), "strategies": strategies_out}
 
 
 async def _refresh_loop():
     while True:
-        try:
-            rows = await asyncio.to_thread(_build_screener_rows)
-            _SCREENER_CACHE["rows"] = rows
-            _SCREENER_CACHE["updated_at"] = time.time()
-            logger.info("screener cache refreshed: %d rows", len(rows))
-        except Exception:
-            logger.exception("screener refresh failed")
         await asyncio.sleep(_REFRESH_INTERVAL_SEC)
+        try:
+            _CACHE.update(await asyncio.to_thread(_build_strategy_cache))
+            logger.info("strategy cache refreshed")
+        except Exception:
+            logger.exception("strategy cache refresh failed")
 
 
 @app.on_event("startup")
 async def _on_startup():
-    rows = await asyncio.to_thread(_build_screener_rows)
-    _SCREENER_CACHE["rows"] = rows
-    _SCREENER_CACHE["updated_at"] = time.time()
+    _CACHE.update(await asyncio.to_thread(_build_strategy_cache))
     asyncio.create_task(_refresh_loop())
+
+
+def _get_strategy_or_404(strategy_id: str) -> dict:
+    strat = _CACHE["strategies"].get(strategy_id)
+    if strat is None:
+        raise HTTPException(status_code=404, detail=f"unknown strategy '{strategy_id}'")
+    return strat
 
 
 # ---------------------------------------------------------------------------
@@ -131,13 +221,22 @@ def api_market_pulse():
         regime = "RISK-OFF"
     else:
         regime = "NEUTRAL"
-    return {**pulse, "regime": regime, "updated_at": _SCREENER_CACHE["updated_at"]}
+    return {**pulse, "regime": regime, "updated_at": _CACHE["updated_at"]}
+
+
+@app.get("/api/strategies")
+def api_strategies():
+    out = []
+    for sid, strat in _CACHE["strategies"].items():
+        out.append({k: v for k, v in strat.items() if k != "rows"})
+    out.sort(key=lambda s: (not s["recommended"], -(s["aggregate"]["avg_sharpe"] or -999)))
+    return {"updated_at": _CACHE["updated_at"], "strategies": out, "default_strategy": DEFAULT_STRATEGY}
 
 
 @app.get("/api/screener")
-def api_screener(limit: int = 30):
-    rows = _SCREENER_CACHE["rows"][:limit]
-    return {"updated_at": _SCREENER_CACHE["updated_at"], "rows": rows}
+def api_screener(strategy: str = DEFAULT_STRATEGY, limit: int = 30):
+    strat = _get_strategy_or_404(strategy)
+    return {"updated_at": _CACHE["updated_at"], "strategy": strategy, "rows": strat["rows"][:limit]}
 
 
 @app.get("/api/universe/search")
@@ -156,11 +255,29 @@ def api_universe_search(q: str = "", limit: int = 15):
 
 
 @app.get("/api/ticker/{ticker}")
-def api_ticker_detail(ticker: str):
+def api_ticker_detail(ticker: str, strategy: str = DEFAULT_STRATEGY):
+    strat_def = STRATEGIES.get(strategy)
+    if strat_def is None:
+        raise HTTPException(status_code=404, detail=f"unknown strategy '{strategy}'")
+
     info = ticker_lookup().get(ticker)
-    df = synthetic_ohlcv(ticker)
+    df = synthetic_ohlcv(ticker, n_days=N_DAYS)
+    frame = build_indicator_frame(df)
     score = score_stock(df)
-    bt = get_metrics(ticker)
+    benchmark_bt = get_metrics(ticker)
+
+    cfg = BacktestConfig(
+        weekly_horizon_days=strat_def.horizon_days,
+        stop_loss_pct=strat_def.stop_loss_pct,
+        take_profit_pct=strat_def.take_profit_pct,
+    )
+    signal = strat_def.signal_fn(frame)
+    strat_result = run_signal_backtest(df, signal, cfg)
+    trades = strat_result.pop("trades", [])
+    entries = [df.index[t["entry_idx"]].strftime("%Y-%m-%d") for t in trades]
+    exits = [
+        {"t": df.index[t["exit_idx"]].strftime("%Y-%m-%d"), "win": t["win"]} for t in trades
+    ]
 
     rsi_series = rsi(df["Close"]).fillna(50)
     macd_line, signal_line, hist = macd(df["Close"])
@@ -182,6 +299,9 @@ def api_ticker_detail(ticker: str):
 
     def series(s):
         return [None if v != v else round(float(v), 2) for v in s]
+
+    def clean(d):
+        return {k: (None if isinstance(v, float) and v != v else v) for k, v in d.items()}
 
     return {
         "ticker": ticker,
@@ -209,7 +329,15 @@ def api_ticker_detail(ticker: str):
             "rsi_value": round(score.rsi_value, 1),
             "trend_up": score.trend_up,
         },
-        "backtest": bt,
+        "strategy": {
+            "id": strategy,
+            "name_ja": strat_def.name_ja,
+            "backtest": clean(strat_result),
+            "signals": {"entries": entries, "exits": exits},
+            "active_signal": bool(signal.iloc[-1]) if len(signal) else False,
+        },
+        "benchmark_backtest": benchmark_bt,
+        "buy_and_hold_return_pct": round(buy_and_hold_return(df) * 100, 1),
         "data_mode": "simulated",
     }
 

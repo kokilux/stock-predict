@@ -7,6 +7,8 @@ const state = {
   watchlist: [],
   ws: null,
   lastTickerDetail: null,
+  strategy: null,
+  strategies: [],
 };
 
 // ---------------------------------------------------------------------
@@ -104,8 +106,7 @@ function drawGauge(score) {
 // ---------------------------------------------------------------------
 async function loadMarketPulse() {
   try {
-    const res = await fetch("/api/market/pulse");
-    const data = await res.json();
+    const data = await API.getMarketPulse();
     const score = Math.max(0, Math.min(100, (data.avg_sharpe || 0) * 100 + 40));
     drawGauge(score);
     document.getElementById("gauge-value").textContent = Math.round(score);
@@ -122,12 +123,68 @@ async function loadMarketPulse() {
 }
 
 // ---------------------------------------------------------------------
+// Strategy selector
+// ---------------------------------------------------------------------
+const VERDICT_LABEL = {
+  recommended: "RECOMMENDED",
+  conditional: "CONDITIONAL",
+  not_recommended: "NOT REC.",
+  insufficient_signal: "LOW DATA",
+};
+
+async function loadStrategies() {
+  try {
+    const data = await API.getStrategies();
+    state.strategies = data.strategies;
+    if (!state.strategy) {
+      const rec = data.strategies.find((s) => s.recommended);
+      state.strategy = rec ? rec.id : data.default_strategy;
+    }
+    renderStrategyBar();
+  } catch (e) {
+    console.error("strategy list failed", e);
+  }
+}
+
+function renderStrategyBar() {
+  const bar = document.getElementById("strategy-bar");
+  bar.innerHTML = "";
+  state.strategies.forEach((s) => {
+    const div = document.createElement("div");
+    div.className = "strategy-card" + (s.id === state.strategy ? " active" : "");
+    const sharpe = s.aggregate.avg_sharpe;
+    const sharpeClass = sharpe === null ? "" : sharpe >= 0 ? "pos" : "neg";
+    div.innerHTML = `
+      <span class="sv-badge ${s.verdict}">${VERDICT_LABEL[s.verdict] || s.verdict}</span>
+      <span class="sc-name">${s.recommended ? '<span class="star">★</span>' : ""}${s.name_ja}</span>
+      <span class="sc-desc">${s.description_ja}</span>
+      <div class="sc-stats">
+        <div>Sharpe<b class="${sharpeClass}">${fmtNum(sharpe, 3)}</b></div>
+        <div>CAGR<b>${fmtPct(s.aggregate.avg_cagr_pct, 1)}</b></div>
+        <div>勝率<b>${fmtNum(s.aggregate.avg_win_rate_pct, 1)}%</b></div>
+      </div>`;
+    div.addEventListener("click", () => selectStrategy(s.id));
+    bar.appendChild(div);
+  });
+}
+
+function selectStrategy(id) {
+  if (state.strategy === id) return;
+  state.strategy = id;
+  renderStrategyBar();
+  loadScreener();
+  if (state.ticker) selectTicker(state.ticker);
+}
+
+// ---------------------------------------------------------------------
 // Screener panel
 // ---------------------------------------------------------------------
 async function loadScreener() {
   try {
-    const res = await fetch("/api/screener?limit=25");
-    const data = await res.json();
+    const strategy = state.strategy || "macd_bullish_cross";
+    const data = await API.getScreener(strategy, 25);
+    const strat = state.strategies.find((s) => s.id === strategy);
+    document.getElementById("screener-strategy-hint").textContent = `// ${strat ? strat.name_ja : strategy}`;
     const list = document.getElementById("screener-list");
     list.innerHTML = "";
     data.rows.forEach((row) => {
@@ -135,7 +192,7 @@ async function loadScreener() {
       div.className = "sc-row";
       div.innerHTML = `
         <div class="sc-top">
-          <div><span class="sc-ticker">${row.ticker}</span><span class="sc-name">${row.name}</span></div>
+          <div><span class="sc-ticker">${row.ticker}</span><span class="sc-name">${row.name}${row.active_signal ? ' <b style="color:var(--green)">●シグナル点灯</b>' : ""}</span></div>
           <div class="sc-conf">${row.ai_confidence}%</div>
         </div>
         <div class="sc-bar-track"><div class="sc-bar-fill" style="width:${row.ai_confidence}%"></div></div>
@@ -143,6 +200,7 @@ async function loadScreener() {
           <span>Sharpe <b>${fmtNum(row.backtest.sharpe)}</b></span>
           <span>CAGR <b>${fmtPct(row.backtest.cagr, 1)}</b></span>
           <span>勝率 <b>${fmtNum(row.backtest.win_rate, 1)}%</b></span>
+          <span>取引 <b>${row.backtest.n_trades ?? "--"}回</b></span>
         </div>`;
       div.addEventListener("click", () => selectTicker(row.ticker));
       list.appendChild(div);
@@ -187,8 +245,7 @@ searchInput.addEventListener("input", () => {
   const q = searchInput.value.trim();
   searchTimer = setTimeout(async () => {
     if (!q) { searchResults.classList.remove("show"); return; }
-    const res = await fetch("/api/universe/search?q=" + encodeURIComponent(q));
-    const data = await res.json();
+    const data = await API.searchUniverse(q, 15);
     searchResults.innerHTML = "";
     data.results.forEach((t) => {
       const div = document.createElement("div");
@@ -215,14 +272,15 @@ async function selectTicker(ticker) {
   state.ticker = ticker;
   document.getElementById("ticker-name").textContent = ticker;
   try {
-    const res = await fetch("/api/ticker/" + encodeURIComponent(ticker));
-    const data = await res.json();
+    const strategy = state.strategy || "macd_bullish_cross";
+    const data = await API.getTickerDetail(ticker, strategy);
     state.lastTickerDetail = data;
     document.getElementById("ticker-name").textContent = `${data.ticker}  ${data.name}`;
     document.getElementById("ticker-meta").textContent =
       `${data.sector || ""}  |  AIスコア ${data.score.total}  |  RSI ${data.score.rsi_value}  |  ${data.score.trend_up ? "上昇トレンド" : "下降/横ばい"}`;
     const last = data.candles[data.candles.length - 1];
     document.getElementById("ticker-price").textContent = last.c.toLocaleString();
+    renderStrategyResultBar(data);
 
     if (!state.watchlist.includes(ticker)) {
       state.watchlist.unshift(ticker);
@@ -231,15 +289,38 @@ async function selectTicker(ticker) {
       sendWatchlist();
     }
 
-    drawCandles(data.candles, data.indicators);
+    drawCandles(data.candles, data.indicators, data.strategy.signals);
     drawRSI(data.indicators.rsi);
     drawMACD(data.indicators.macd, data.indicators.macd_signal, data.indicators.macd_hist);
   } catch (e) {
     console.error("ticker load failed", e);
+    document.getElementById("ticker-name").textContent = ticker;
+    document.getElementById("ticker-meta").textContent = API.isStatic
+      ? "この銘柄は静的デモ版の収録対象外です（AIスクリーナー / ウォッチリストの銘柄をお試しください）"
+      : "銘柄データの取得に失敗しました";
   }
 }
 
-function drawCandles(candles, indicators) {
+function renderStrategyResultBar(data) {
+  const bar = document.getElementById("strategy-result-bar");
+  const bt = data.strategy.backtest || {};
+  const sharpeClass = bt.sharpe === null || bt.sharpe === undefined ? "" : bt.sharpe >= 0 ? "pos" : "neg";
+  const activeBadge = data.strategy.active_signal
+    ? '<span class="pos">● 本日シグナル点灯</span>'
+    : '<span>シグナル待機中</span>';
+  bar.innerHTML = `
+    <span><b>${data.strategy.name_ja}</b> での検証結果 (この銘柄):</span>
+    <span>取引回数 <b>${bt.n_trades ?? "--"}</b></span>
+    <span>Sharpe <b class="${sharpeClass}">${fmtNum(bt.sharpe)}</b></span>
+    <span>CAGR <b>${fmtPct(bt.cagr, 1)}</b></span>
+    <span>勝率 <b>${fmtNum(bt.win_rate, 1)}%</b></span>
+    <span>最大DD <b class="neg">${fmtNum(bt.max_drawdown, 1)}%</b></span>
+    <span>Buy&amp;Hold比較 <b>${fmtPct(data.buy_and_hold_return_pct, 1)}</b></span>
+    ${activeBadge}
+  `;
+}
+
+function drawCandles(candles, indicators, signals) {
   const canvas = document.getElementById("candles");
   const { ctx, w, h } = setupHiDPICanvas(canvas);
   ctx.clearRect(0, 0, w, h);
@@ -300,6 +381,38 @@ function drawCandles(candles, indicators) {
   // overlays: sma20, sma50
   drawLine(ctx, indicators.sma20, x, y, "#ffb224", 1.4);
   drawLine(ctx, indicators.sma50, x, y, "#9d7bff", 1.4);
+
+  // strategy entry/exit markers
+  if (signals) {
+    const dateIndex = {};
+    candles.forEach((c, i) => { dateIndex[c.t] = i; });
+
+    (signals.entries || []).forEach((t) => {
+      const i = dateIndex[t];
+      if (i === undefined) return;
+      const px = x(i), py = y(candles[i].l);
+      ctx.beginPath();
+      ctx.moveTo(px, py + 14);
+      ctx.lineTo(px - 5, py + 22);
+      ctx.lineTo(px + 5, py + 22);
+      ctx.closePath();
+      ctx.fillStyle = "#2ef3ff";
+      ctx.shadowColor = "#2ef3ff";
+      ctx.shadowBlur = 6;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    });
+
+    (signals.exits || []).forEach((ex) => {
+      const i = dateIndex[ex.t];
+      if (i === undefined) return;
+      const px = x(i), py = y(candles[i].h);
+      ctx.beginPath();
+      ctx.arc(px, py - 10, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = ex.win ? "#35ffb0" : "#ff4d5e";
+      ctx.fill();
+    });
+  }
 
   // legend
   ctx.font = "11px sans-serif";
@@ -378,34 +491,27 @@ function drawMACD(macdArr, signalArr, histArr) {
 }
 
 // ---------------------------------------------------------------------
-// WebSocket live tick feed (simulated)
+// Live tick feed (real WebSocket in dynamic mode, client-side simulated
+// in static/GitHub-Pages mode) — see api.js for both implementations.
 // ---------------------------------------------------------------------
 function connectWS() {
-  const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  const ws = new WebSocket(`${proto}//${location.host}/ws/ticks`);
-  state.ws = ws;
   const pill = document.getElementById("conn-status");
-
-  ws.addEventListener("open", () => {
-    pill.textContent = "LIVE SIM FEED";
-    pill.classList.add("ok");
-    sendWatchlist();
-  });
-  ws.addEventListener("close", () => {
-    pill.textContent = "RECONNECTING";
-    pill.classList.remove("ok");
-    setTimeout(connectWS, 2000);
-  });
-  ws.addEventListener("message", (ev) => {
-    const data = JSON.parse(ev.data);
-    updateTicks(data.ticks);
-  });
+  state.ws = API.connectLiveFeed(
+    (ticks) => updateTicks(ticks),
+    (status) => {
+      if (status === "ok") {
+        pill.textContent = API.isStatic ? "STATIC SIM FEED" : "LIVE SIM FEED";
+        pill.classList.add("ok");
+      } else {
+        pill.textContent = "RECONNECTING";
+        pill.classList.remove("ok");
+      }
+    }
+  );
 }
 
 function sendWatchlist() {
-  if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-    state.ws.send(JSON.stringify({ tickers: state.watchlist }));
-  }
+  if (state.ws) state.ws.send(state.watchlist);
 }
 
 const marqueeState = {};
@@ -443,14 +549,19 @@ function renderMarquee() {
 // ---------------------------------------------------------------------
 window.addEventListener("resize", () => {
   if (state.lastTickerDetail) {
-    drawCandles(state.lastTickerDetail.candles, state.lastTickerDetail.indicators);
+    drawCandles(state.lastTickerDetail.candles, state.lastTickerDetail.indicators, state.lastTickerDetail.strategy.signals);
     drawRSI(state.lastTickerDetail.indicators.rsi);
     drawMACD(state.lastTickerDetail.indicators.macd, state.lastTickerDetail.indicators.macd_signal, state.lastTickerDetail.indicators.macd_hist);
   }
   loadMarketPulse();
 });
 
-loadMarketPulse();
-loadScreener();
-setInterval(loadMarketPulse, 30000);
-setInterval(loadScreener, 45000);
+async function boot() {
+  loadMarketPulse();
+  await loadStrategies();
+  await loadScreener();
+  setInterval(loadMarketPulse, 30000);
+  setInterval(loadStrategies, 60000);
+  setInterval(loadScreener, 60000);
+}
+boot();
