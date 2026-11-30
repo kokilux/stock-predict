@@ -32,12 +32,8 @@
   <!-- STRATEGY SELECTOR: full width, spans all 3 columns -->
   <section class="panel strategy-bar-panel">
     <div class="panel-title">投資戦略セレクター <span class="hint">// BACKTESTED STRATEGY ARRAY — 詳細は STRATEGIES.md</span></div>
-    <div class="verdict-note">
-      判定基準（すべて過去の疑似データによるバックテスト結果に基づく機械的な判定です。投資助言ではありません）:
-      <b class="v-rec">RECOMMENDED</b> = 検証銘柄の30%以上で取引が発生し、かつ平均シャープレシオ&gt;0.2　/
-      <b class="v-cond">CONDITIONAL</b> = 平均シャープレシオ 0〜0.2（プラスだがシグナル頻度が低い）　/
-      <b class="v-not">NOT REC.</b> = 平均シャープレシオがマイナス　/
-      <b class="v-low">LOW DATA</b> = 取引が発生した銘柄が30%未満でサンプル不足
+    <div class="verdict-note" title="RECOMMENDED = 検証銘柄の30%以上で取引が発生し、かつ平均シャープレシオ>0.2 / CONDITIONAL = 平均シャープレシオ0〜0.2（プラスだがシグナル頻度が低い） / NOT REC. = 平均シャープレシオがマイナス / LOW DATA = 取引が発生した銘柄が30%未満でサンプル不足。すべて過去の疑似データによるバックテスト結果に基づく機械的な判定で、投資助言ではありません。">
+      判定基準（過去データのバックテストに基づく機械的な判定・投資助言ではありません）: 平均シャープレシオと取引発生率で RECOMMENDED / CONDITIONAL / NOT REC. / LOW DATA を判定 — カーソルを乗せると詳細表示
     </div>
     <div class="strategy-bar" id="strategy-bar"></div>
   </section>
@@ -130,7 +126,7 @@
   <span class="footer-refresh">⟲ 更新頻度: MARKET PULSE（左上ゲージ）30秒ごと / 戦略成績・AIスクリーナー60秒ごと再計算 / ウォッチリストの価格は1秒ごとに擬似ティック配信 / 個別銘柄チャート・バックテストは銘柄選択または戦略切替のタイミングで計算</span>
 </footer>
 
-<script>window.API_CONFIG = { static: true, dataBase: "./data" }; window.STATIC_BUILD_TIME = "2026-11-30 01:43 UTC";</script>
+<script>window.API_CONFIG = { static: true, dataBase: "./data" }; window.STATIC_BUILD_TIME = "2026-11-30 02:00 UTC";</script>
 <script src="api.js"></script>
 <script src="app.js"></script>
 </body>
