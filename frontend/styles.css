@@ -161,6 +161,13 @@ body {
 
 /* --- gauge --- */
 .gauge-wrap { flex: 0 0 auto; position: relative; width: 220px; height: 220px; margin: 6px auto; }
+/* Explicit CSS box for the gauge canvas (unlike the chart canvases it has no
+   width:100% rule), so its on-screen size always matches .gauge-wrap
+   regardless of what pixel dimensions JS sets on canvas.width/height for
+   the HiDPI backing store. Without this the canvas's un-styled intrinsic
+   size *is* its width/height attribute, so every redraw (incl. on resize)
+   made it grow by devicePixelRatio and visibly overflow its circle. */
+#gauge { width: 100%; height: 100%; display: block; }
 .gauge-label {
   position: absolute; inset: 0; display: flex; flex-direction: column;
   align-items: center; justify-content: center;
@@ -223,8 +230,14 @@ body {
 .ticker-price.up { color: var(--green); }
 .ticker-price.down { color: var(--red); }
 
-.chart-area { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
+.chart-area { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
 #candles, #rsi-chart, #macd-chart { width: 100%; display: block; background: rgba(0,0,0,0.25); border-radius: 6px; }
+/* The candle chart grows/shrinks to fill whatever vertical room chart-area
+   has (so it never needs its own scrollbar); RSI/MACD stay compact fixed
+   strips underneath it. */
+#candles { flex: 1 1 0; min-height: 200px; }
+#rsi-chart { flex: 0 0 92px; }
+#macd-chart { flex: 0 0 92px; }
 
 .corner { position: absolute; width: 18px; height: 18px; border: 2px solid var(--cyan-dim); opacity: 0.7; }
 .corner.tl { top: 6px; left: 6px; border-right: none; border-bottom: none; }
@@ -271,6 +284,19 @@ body {
 .strategy-card .sc-stats b.pos { color: var(--green); }
 .strategy-card .sc-stats b.neg { color: var(--red); }
 .strategy-card .star { color: var(--green); margin-right: 4px; }
+.strategy-card .sc-evidence { font-size: 9px; color: var(--muted); margin-top: 6px; display: block; border-top: 1px solid var(--panel-border); padding-top: 5px; line-height: 1.5; }
+.strategy-card .sc-evidence b { color: var(--text); }
+
+/* --- verdict methodology note (above strategy cards) --- */
+.verdict-note {
+  font-size: 10px; color: var(--muted); line-height: 1.6; margin-bottom: 8px;
+  padding: 6px 8px; border: 1px solid var(--panel-border); border-radius: 6px; background: rgba(0,0,0,0.15);
+}
+.verdict-note b { padding: 1px 5px; border-radius: 8px; border: 1px solid currentColor; font-size: 9px; }
+.verdict-note .v-rec { color: var(--green); }
+.verdict-note .v-cond { color: var(--amber); }
+.verdict-note .v-not { color: var(--red); }
+.verdict-note .v-low { color: var(--muted); }
 
 /* --- strategy result bar (center panel, selected ticker) --- */
 .strategy-result-bar {
@@ -282,23 +308,51 @@ body {
 .strategy-result-bar .pos { color: var(--green); }
 .strategy-result-bar .neg { color: var(--red); }
 
+/* --- beginner-friendly "what to do now" callout --- */
+.action-callout {
+  flex: 0 0 auto;
+  display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center;
+  font-size: 12px; padding: 8px 12px; border-radius: 6px; margin-bottom: 8px;
+}
+.action-callout.buy {
+  background: rgba(53,255,176,0.08); border: 1px solid var(--green); color: var(--text);
+  box-shadow: 0 0 14px rgba(53,255,176,0.15);
+}
+.action-callout.wait {
+  background: rgba(92,147,160,0.06); border: 1px solid var(--panel-border); color: var(--muted);
+}
+.action-callout b { color: inherit; }
+.action-callout .ac-title { font-size: 13px; font-weight: 700; }
+.action-callout.buy .ac-title { color: var(--green); }
+
 .chart-legend-markers {
   flex: 0 0 auto;
-  display: flex; gap: 16px; font-size: 10px; color: var(--muted); margin-top: 4px; justify-content: flex-end;
+  display: flex; gap: 16px; font-size: 10px; color: var(--muted); margin-top: 4px; flex-wrap: wrap; justify-content: flex-end;
 }
 .chart-legend-markers .mk { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
 .chart-legend-markers .mk.entry { background: var(--cyan); }
 .chart-legend-markers .mk.exit-win { background: var(--green); }
 .chart-legend-markers .mk.exit-loss { background: var(--red); }
+.chart-legend-markers .chart-help { color: var(--muted); opacity: 0.8; }
 
 /* --- screener --- */
-.screener-updated { font-size: 10px; color: var(--muted); margin-bottom: 8px; flex: 0 0 auto; }
+.screener-updated { font-size: 10px; color: var(--muted); margin-bottom: 4px; flex: 0 0 auto; }
+.screener-help { font-size: 10px; color: var(--muted); line-height: 1.5; margin-bottom: 8px; flex: 0 0 auto; }
 .screener-list { display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 60px; overflow-y: auto; }
 .sc-row {
   border: 1px solid var(--panel-border); border-radius: 8px; padding: 8px 10px;
   cursor: pointer; transition: background 0.15s, border-color 0.15s;
 }
 .sc-row:hover { background: rgba(46,243,255,0.07); border-color: var(--cyan-dim); }
+.sc-row.buy-signal {
+  border-color: var(--green); background: rgba(53,255,176,0.06);
+  box-shadow: 0 0 10px rgba(53,255,176,0.15);
+}
+.sc-buy-tag {
+  display: inline-block; font-size: 9px; font-weight: 700; color: #04140d;
+  background: var(--green); border-radius: 4px; padding: 1px 5px; margin-left: 6px;
+  letter-spacing: 0.04em; vertical-align: middle;
+}
 .sc-top { display: flex; justify-content: space-between; align-items: baseline; }
 .sc-ticker { font-size: 13px; color: var(--text); }
 .sc-name { font-size: 10px; color: var(--muted); display: block; }
@@ -316,6 +370,7 @@ body {
 }
 .footer-dot { color: var(--amber); margin-right: 6px; }
 .footer code { color: var(--cyan-dim); }
+.footer-refresh { display: block; margin-top: 4px; color: var(--cyan-dim); }
 
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-thumb { background: var(--cyan-dim); border-radius: 4px; }
@@ -335,4 +390,6 @@ body {
   .left-panel, .center-panel, .right-panel { overflow: visible; }
   .watchlist, .screener-list { flex: none; max-height: 280px; }
   .chart-area { flex: none; overflow: visible; }
+  #candles { flex: none; height: 300px; min-height: 0; }
+  #rsi-chart, #macd-chart { flex: none; height: 80px; }
 }
