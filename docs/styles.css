@@ -350,6 +350,23 @@ body {
 .action-callout .ac-title { font-size: 13px; font-weight: 700; }
 .action-callout.buy .ac-title { color: var(--green); }
 
+/* --- chart time-range switch --- */
+.chart-period-switch {
+  flex: 0 0 auto;
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.cps-label { font-size: 10px; color: var(--muted); letter-spacing: 0.08em; margin-right: 2px; }
+.chart-period-switch button {
+  font-family: inherit; font-size: 11px; color: var(--muted); letter-spacing: 0.04em;
+  background: rgba(255,255,255,0.02); border: 1px solid var(--panel-border);
+  border-radius: 14px; padding: 4px 12px; cursor: pointer; transition: all 0.15s;
+}
+.chart-period-switch button:hover { color: var(--text); border-color: var(--cyan-dim); }
+.chart-period-switch button.active {
+  color: #04140d; background: var(--cyan); border-color: var(--cyan); font-weight: 700;
+}
+
 .chart-legend-markers {
   flex: 0 0 auto;
   display: flex; gap: 16px; font-size: 10px; color: var(--muted); margin-top: 4px; flex-wrap: wrap; justify-content: flex-end;

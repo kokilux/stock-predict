@@ -10,6 +10,7 @@ const state = {
   strategy: null,
   strategies: [],
   lastPulseScore: null,
+  chartPeriod: "all",
 };
 
 // ---------------------------------------------------------------------
@@ -307,6 +308,62 @@ document.addEventListener("click", (e) => {
 });
 
 // ---------------------------------------------------------------------
+// Chart time-range switch
+// ---------------------------------------------------------------------
+// Trading-day counts, not calendar days (the data is a daily OHLCV series
+// with no non-trading-day gaps) — "1ヶ月" ≈ 21 trading days, etc.
+const CHART_PERIOD_DAYS = { "1m": 21, "3m": 63, "6m": 126, "1y": 252, all: Infinity };
+
+// Slices the full ticker-detail payload down to the tail window for the
+// currently selected period, without any extra network request — the API
+// already returns the full ~2-year history in one shot, so switching the
+// displayed range is purely a client-side re-slice + redraw.
+function sliceForPeriod(data, period) {
+  const days = CHART_PERIOD_DAYS[period] ?? Infinity;
+  const candles = data.candles;
+  const n = candles.length;
+  const start = Number.isFinite(days) ? Math.max(0, n - days) : 0;
+  const slice = (arr) => arr.slice(start);
+  return {
+    candles: candles.slice(start),
+    indicators: {
+      rsi: slice(data.indicators.rsi),
+      macd: slice(data.indicators.macd),
+      macd_signal: slice(data.indicators.macd_signal),
+      macd_hist: slice(data.indicators.macd_hist),
+      sma20: slice(data.indicators.sma20),
+      sma50: slice(data.indicators.sma50),
+      bb_upper: slice(data.indicators.bb_upper),
+      bb_lower: slice(data.indicators.bb_lower),
+    },
+  };
+}
+
+// Draws all 3 charts for `state.lastTickerDetail` at the currently selected
+// `state.chartPeriod`. Entry/exit markers are matched to visible candles by
+// date inside drawCandles, so passing the strategy's full (unsliced) signal
+// list here is fine — any signal outside the visible window just won't
+// find a matching candle index and is skipped automatically.
+function renderChartsForCurrentPeriod() {
+  const data = state.lastTickerDetail;
+  if (!data) return;
+  const { candles, indicators } = sliceForPeriod(data, state.chartPeriod);
+  drawCandles(candles, indicators, data.strategy.signals, data.strategy);
+  drawRSI(indicators.rsi);
+  drawMACD(indicators.macd, indicators.macd_signal, indicators.macd_hist);
+}
+
+document.getElementById("chart-period-switch").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-period]");
+  if (!btn) return;
+  state.chartPeriod = btn.dataset.period;
+  document
+    .querySelectorAll("#chart-period-switch button")
+    .forEach((b) => b.classList.toggle("active", b === btn));
+  renderChartsForCurrentPeriod();
+});
+
+// ---------------------------------------------------------------------
 // Ticker detail + charts
 // ---------------------------------------------------------------------
 async function selectTicker(ticker) {
@@ -331,9 +388,7 @@ async function selectTicker(ticker) {
       sendWatchlist();
     }
 
-    drawCandles(data.candles, data.indicators, data.strategy.signals, data.strategy);
-    drawRSI(data.indicators.rsi);
-    drawMACD(data.indicators.macd, data.indicators.macd_signal, data.indicators.macd_hist);
+    renderChartsForCurrentPeriod();
   } catch (e) {
     console.error("ticker load failed", e);
     document.getElementById("ticker-name").textContent = ticker;
@@ -680,11 +735,7 @@ function renderMarquee() {
 let resizeTimer = null;
 function redrawAll() {
   if (state.lastPulseScore !== null) drawGauge(state.lastPulseScore);
-  if (state.lastTickerDetail) {
-    drawCandles(state.lastTickerDetail.candles, state.lastTickerDetail.indicators, state.lastTickerDetail.strategy.signals, state.lastTickerDetail.strategy);
-    drawRSI(state.lastTickerDetail.indicators.rsi);
-    drawMACD(state.lastTickerDetail.indicators.macd, state.lastTickerDetail.indicators.macd_signal, state.lastTickerDetail.indicators.macd_hist);
-  }
+  renderChartsForCurrentPeriod();
 }
 window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
