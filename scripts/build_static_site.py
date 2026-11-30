@@ -152,6 +152,9 @@ def build():
                 "backtest": _clean(res) if res else {},
                 "signals": {"entries": entries, "exits": exits},
                 "active_signal": active_signal,
+                "stop_loss_pct": strat.stop_loss_pct,
+                "take_profit_pct": strat.take_profit_pct,
+                "horizon_days": strat.horizon_days,
             }
 
             per_strategy_rows[sid].append(

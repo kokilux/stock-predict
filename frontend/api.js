@@ -61,6 +61,9 @@ const API = {
           backtest: strat.backtest,
           signals: strat.signals,
           active_signal: strat.active_signal,
+          stop_loss_pct: strat.stop_loss_pct,
+          take_profit_pct: strat.take_profit_pct,
+          horizon_days: strat.horizon_days,
         },
       };
     }

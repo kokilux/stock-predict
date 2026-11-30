@@ -9,6 +9,7 @@ const state = {
   lastTickerDetail: null,
   strategy: null,
   strategies: [],
+  lastPulseScore: null,
 };
 
 // ---------------------------------------------------------------------
@@ -108,6 +109,7 @@ async function loadMarketPulse() {
   try {
     const data = await API.getMarketPulse();
     const score = Math.max(0, Math.min(100, (data.avg_sharpe || 0) * 100 + 40));
+    state.lastPulseScore = score;
     drawGauge(score);
     document.getElementById("gauge-value").textContent = Math.round(score);
     const badge = document.getElementById("regime-badge");
@@ -162,7 +164,12 @@ function renderStrategyBar() {
         <div>Sharpe<b class="${sharpeClass}">${fmtNum(sharpe, 3)}</b></div>
         <div>CAGR<b>${fmtPct(s.aggregate.avg_cagr_pct, 1)}</b></div>
         <div>勝率<b>${fmtNum(s.aggregate.avg_win_rate_pct, 1)}%</b></div>
-      </div>`;
+      </div>
+      <span class="sc-evidence">
+        ${s.verdict_ja || ""}<br/>
+        検証: <b>${s.aggregate.coverage}/${s.aggregate.sample_size}銘柄</b>で取引発生　
+        想定保有: <b>${s.horizon_days}営業日</b>　損切<b class="neg">-${Math.round(s.stop_loss_pct * 100)}%</b>／利確<b class="pos">+${Math.round(s.take_profit_pct * 100)}%</b>目安
+      </span>`;
     div.addEventListener("click", () => selectStrategy(s.id));
     bar.appendChild(div);
   });
@@ -187,12 +194,19 @@ async function loadScreener() {
     document.getElementById("screener-strategy-hint").textContent = `// ${strat ? strat.name_ja : strategy}`;
     const list = document.getElementById("screener-list");
     list.innerHTML = "";
-    data.rows.forEach((row) => {
+    // Put today's active-signal (= "buy now" candidates under this strategy)
+    // ahead of everything else, so the actionable picks aren't buried in a
+    // confidence-only ranking the user has to scan through.
+    const sortedRows = [...data.rows].sort((a, b) => {
+      if (a.active_signal !== b.active_signal) return a.active_signal ? -1 : 1;
+      return b.ai_confidence - a.ai_confidence;
+    });
+    sortedRows.forEach((row) => {
       const div = document.createElement("div");
-      div.className = "sc-row";
+      div.className = "sc-row" + (row.active_signal ? " buy-signal" : "");
       div.innerHTML = `
         <div class="sc-top">
-          <div><span class="sc-ticker">${row.ticker}</span><span class="sc-name">${row.name}${row.active_signal ? ' <b style="color:var(--green)">●シグナル点灯</b>' : ""}</span></div>
+          <div><span class="sc-ticker">${row.ticker}</span><span class="sc-name">${row.name}${row.active_signal ? '<span class="sc-buy-tag">本日 買い候補</span>' : ""}</span></div>
           <div class="sc-conf">${row.ai_confidence}%</div>
         </div>
         <div class="sc-bar-track"><div class="sc-bar-fill" style="width:${row.ai_confidence}%"></div></div>
@@ -209,12 +223,13 @@ async function loadScreener() {
     document.getElementById("screener-updated").textContent =
       "updated " + updated.toLocaleTimeString("ja-JP", { hour12: false });
 
-    if (!state.ticker && data.rows.length) {
-      // seed the watchlist with the top AI picks on first load
-      state.watchlist = data.rows.slice(0, 6).map((r) => r.ticker);
+    if (!state.ticker && sortedRows.length) {
+      // seed the watchlist with the top AI picks on first load (buy
+      // candidates first, same order as the screener list above)
+      state.watchlist = sortedRows.slice(0, 6).map((r) => r.ticker);
       renderWatchlistShell();
       connectWS();
-      selectTicker(data.rows[0].ticker);
+      selectTicker(sortedRows[0].ticker);
     }
   } catch (e) {
     console.error("screener load failed", e);
@@ -281,6 +296,7 @@ async function selectTicker(ticker) {
     const last = data.candles[data.candles.length - 1];
     document.getElementById("ticker-price").textContent = last.c.toLocaleString();
     renderStrategyResultBar(data);
+    renderActionCallout(data, last.c);
 
     if (!state.watchlist.includes(ticker)) {
       state.watchlist.unshift(ticker);
@@ -289,7 +305,7 @@ async function selectTicker(ticker) {
       sendWatchlist();
     }
 
-    drawCandles(data.candles, data.indicators, data.strategy.signals);
+    drawCandles(data.candles, data.indicators, data.strategy.signals, data.strategy);
     drawRSI(data.indicators.rsi);
     drawMACD(data.indicators.macd, data.indicators.macd_signal, data.indicators.macd_hist);
   } catch (e) {
@@ -320,7 +336,32 @@ function renderStrategyResultBar(data) {
   `;
 }
 
-function drawCandles(candles, indicators, signals) {
+// Beginner-facing "what do I do right now" banner: translates the raw
+// active_signal flag + the strategy's stop-loss/take-profit/horizon_days
+// config into a concrete price target and holding-period guideline.
+function renderActionCallout(data, lastClose) {
+  const el = document.getElementById("action-callout");
+  const strat = data.strategy;
+  if (strat.active_signal) {
+    const sl = strat.stop_loss_pct, tp = strat.take_profit_pct, horizon = strat.horizon_days;
+    const stopPrice = lastClose * (1 - sl);
+    const targetPrice = lastClose * (1 + tp);
+    el.className = "action-callout buy";
+    el.innerHTML = `
+      <span class="ac-title">🟢 本日「${strat.name_ja}」の買いシグナルが点灯中</span>
+      <span>現在値 <b>¥${lastClose.toLocaleString()}</b></span>
+      <span>利益確定の目安 <b class="pos">¥${Math.round(targetPrice).toLocaleString()}（+${Math.round(tp * 100)}%）</b></span>
+      <span>損切りの目安 <b class="neg">¥${Math.round(stopPrice).toLocaleString()}（-${Math.round(sl * 100)}%）</b></span>
+      <span>想定保有期間 <b>約${horizon}営業日</b>（短期スイングトレード想定、長期保有向けではありません）</span>`;
+    el.style.display = "flex";
+  } else {
+    el.className = "action-callout wait";
+    el.innerHTML = `<span class="ac-title">⏸ 現在シグナル待機中</span><span>「${strat.name_ja}」のエントリー条件をまだ満たしていません。チャート上の水色▲が過去のエントリーポイントです。</span>`;
+    el.style.display = "flex";
+  }
+}
+
+function drawCandles(candles, indicators, signals, strategy) {
   const canvas = document.getElementById("candles");
   const { ctx, w, h } = setupHiDPICanvas(canvas);
   ctx.clearRect(0, 0, w, h);
@@ -328,13 +369,24 @@ function drawCandles(candles, indicators, signals) {
   const n = candles.length;
   const padL = 44, padR = 10, padT = 10, padB = 16;
   const plotW = w - padL - padR, plotH = h - padT - padB;
+  const lastClose = candles.length ? candles[candles.length - 1].c : null;
+
+  // If today's signal is active, compute the beginner-facing take-profit /
+  // stop-loss guide prices now so the y-axis range below includes them
+  // (otherwise a tight stop/target could land outside the visible chart).
+  let targetPrice = null, stopPrice = null;
+  if (strategy && strategy.active_signal && lastClose !== null) {
+    targetPrice = lastClose * (1 + (strategy.take_profit_pct || 0));
+    stopPrice = lastClose * (1 - (strategy.stop_loss_pct || 0));
+  }
 
   let lo = Infinity, hi = -Infinity;
   candles.forEach((c) => { lo = Math.min(lo, c.l); hi = Math.max(hi, c.h); });
   [indicators.bb_upper, indicators.bb_lower, indicators.sma20, indicators.sma50].forEach((arr) => {
     arr.forEach((v) => { if (v !== null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
   });
-  const pad = (hi - lo) * 0.05;
+  if (targetPrice !== null) { hi = Math.max(hi, targetPrice); lo = Math.min(lo, stopPrice); }
+  const pad = (hi - lo) * 0.08;
   lo -= pad; hi += pad;
 
   const x = (i) => padL + (plotW * i) / Math.max(1, n - 1);
@@ -382,12 +434,18 @@ function drawCandles(candles, indicators, signals) {
   drawLine(ctx, indicators.sma20, x, y, "#ffb224", 1.4);
   drawLine(ctx, indicators.sma50, x, y, "#9d7bff", 1.4);
 
-  // strategy entry/exit markers
+  // strategy entry/exit markers, labeled in plain Japanese for beginners
+  // ("買い" / "利確" / "損切") as long as there aren't so many that labels
+  // would just overlap into noise.
   if (signals) {
     const dateIndex = {};
     candles.forEach((c, i) => { dateIndex[c.t] = i; });
+    const entries = signals.entries || [];
+    const exits = signals.exits || [];
+    const labelEntries = entries.length <= 25;
+    const labelExits = exits.length <= 25;
 
-    (signals.entries || []).forEach((t) => {
+    entries.forEach((t) => {
       const i = dateIndex[t];
       if (i === undefined) return;
       const px = x(i), py = y(candles[i].l);
@@ -401,9 +459,16 @@ function drawCandles(candles, indicators, signals) {
       ctx.shadowBlur = 6;
       ctx.fill();
       ctx.shadowBlur = 0;
+      if (labelEntries) {
+        ctx.font = "9px sans-serif";
+        ctx.fillStyle = "#2ef3ff";
+        ctx.textAlign = "center";
+        ctx.fillText("買い", px, py + 33);
+        ctx.textAlign = "left";
+      }
     });
 
-    (signals.exits || []).forEach((ex) => {
+    exits.forEach((ex) => {
       const i = dateIndex[ex.t];
       if (i === undefined) return;
       const px = x(i), py = y(candles[i].h);
@@ -411,7 +476,41 @@ function drawCandles(candles, indicators, signals) {
       ctx.arc(px, py - 10, 4.5, 0, Math.PI * 2);
       ctx.fillStyle = ex.win ? "#35ffb0" : "#ff4d5e";
       ctx.fill();
+      if (labelExits) {
+        ctx.font = "9px sans-serif";
+        ctx.fillStyle = ex.win ? "#35ffb0" : "#ff4d5e";
+        ctx.textAlign = "center";
+        ctx.fillText(ex.win ? "利確" : "損切", px, py - 18);
+        ctx.textAlign = "left";
+      }
     });
+  }
+
+  // "what to do right now" guide lines: current price always; take-profit /
+  // stop-loss targets only when a signal is actively live today.
+  function guideLine(price, color, label, dash) {
+    const py = y(price);
+    ctx.save();
+    ctx.setLineDash(dash);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(padL, py);
+    ctx.lineTo(w - padR, py);
+    ctx.stroke();
+    ctx.restore();
+    ctx.font = "10px sans-serif";
+    ctx.fillStyle = color;
+    ctx.textAlign = "right";
+    ctx.fillText(label, w - padR - 2, py - 3);
+    ctx.textAlign = "left";
+  }
+  if (targetPrice !== null) {
+    guideLine(targetPrice, "#35ffb0", `利確目安 ¥${Math.round(targetPrice).toLocaleString()}`, [5, 3]);
+    guideLine(stopPrice, "#ff4d5e", `損切目安 ¥${Math.round(stopPrice).toLocaleString()}`, [5, 3]);
+  }
+  if (lastClose !== null) {
+    guideLine(lastClose, "rgba(214,246,255,0.55)", `現在値 ¥${lastClose.toLocaleString()}`, [2, 3]);
   }
 
   // legend
@@ -547,13 +646,23 @@ function renderMarquee() {
 // ---------------------------------------------------------------------
 // Boot
 // ---------------------------------------------------------------------
-window.addEventListener("resize", () => {
+// Redraw every canvas from already-fetched data (never re-fetch from the
+// network on resize — that both wastes requests while the user is actively
+// dragging the window edge, and previously amplified a canvas-sizing bug
+// into runaway layout breakage on every resize tick). Debounced so a drag
+// resize triggers one redraw after it settles rather than dozens mid-drag.
+let resizeTimer = null;
+function redrawAll() {
+  if (state.lastPulseScore !== null) drawGauge(state.lastPulseScore);
   if (state.lastTickerDetail) {
-    drawCandles(state.lastTickerDetail.candles, state.lastTickerDetail.indicators, state.lastTickerDetail.strategy.signals);
+    drawCandles(state.lastTickerDetail.candles, state.lastTickerDetail.indicators, state.lastTickerDetail.strategy.signals, state.lastTickerDetail.strategy);
     drawRSI(state.lastTickerDetail.indicators.rsi);
     drawMACD(state.lastTickerDetail.indicators.macd, state.lastTickerDetail.indicators.macd_signal, state.lastTickerDetail.indicators.macd_hist);
   }
-  loadMarketPulse();
+}
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(redrawAll, 120);
 });
 
 async function boot() {
