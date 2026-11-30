@@ -27,7 +27,7 @@ sys.path.insert(0, str(REPO_ROOT / "backend"))
 from app.backtest import BacktestConfig, buy_and_hold_return, run_signal_backtest  # noqa: E402
 from app.backtest_store import get_metrics, load_backtest_metrics, market_pulse  # noqa: E402
 from app.indicators import bollinger_bands, macd, rsi, sma  # noqa: E402
-from app.market_sim import synthetic_ohlcv  # noqa: E402
+from app.market_sim import INTRADAY_PRESETS, synthetic_intraday_ohlcv, synthetic_ohlcv  # noqa: E402
 from app.scoring import score_stock  # noqa: E402
 from app.strategies import STRATEGIES, build_indicator_frame  # noqa: E402
 from app.universe import load_prime_universe, ticker_lookup  # noqa: E402
@@ -170,6 +170,44 @@ def build():
                 }
             )
 
+        intraday_out = {}
+        for interval_key, preset in INTRADAY_PRESETS.items():
+            idf = synthetic_intraday_ohlcv(
+                ticker,
+                days=preset["days"],
+                interval_minutes=preset["interval_minutes"],
+                anchor_price=last_close,
+            )
+            irsi = rsi(idf["Close"]).fillna(50)
+            imacd_line, isignal_line, ihist = macd(idf["Close"])
+            _, ibb_upper, ibb_lower = bollinger_bands(idf["Close"])
+            isma20 = sma(idf["Close"], 20)
+            isma50 = sma(idf["Close"], 50)
+            icandles = [
+                {
+                    "t": idx.strftime("%Y-%m-%d %H:%M"),
+                    "o": round(float(row.Open), 1),
+                    "h": round(float(row.High), 1),
+                    "l": round(float(row.Low), 1),
+                    "c": round(float(row.Close), 1),
+                    "v": int(row.Volume),
+                }
+                for idx, row in idf.iterrows()
+            ]
+            intraday_out[interval_key] = {
+                "candles": icandles,
+                "indicators": {
+                    "rsi": _series(irsi),
+                    "macd": _series(imacd_line),
+                    "macd_signal": _series(isignal_line),
+                    "macd_hist": _series(ihist),
+                    "sma20": _series(isma20),
+                    "sma50": _series(isma50),
+                    "bb_upper": _series(ibb_upper),
+                    "bb_lower": _series(ibb_lower),
+                },
+            }
+
         ticker_doc = {
             "ticker": ticker,
             "name": info["name"],
@@ -201,6 +239,7 @@ def build():
             "buy_and_hold_return_pct": round(buy_and_hold_return(df) * 100, 1),
             "default_strategy": DEFAULT_STRATEGY,
             "strategies": strategies_for_ticker,
+            "intraday": intraday_out,
         }
         with open(DATA_DIR / f"ticker_{ticker}.json", "w", encoding="utf-8") as f:
             json.dump(ticker_doc, f, ensure_ascii=False)

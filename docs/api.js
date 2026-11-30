@@ -70,6 +70,20 @@ const API = {
     return fetchJSON(`/api/ticker/${encodeURIComponent(ticker)}?strategy=${encodeURIComponent(strategyId)}`);
   },
 
+  // Finer-grained (minute/hour) bars for the day-trading period buttons —
+  // the regular getTickerDetail() history is daily-only, which is too
+  // coarse for intraday entries/exits. See market_sim.py's
+  // synthetic_intraday_ohlcv for how these are generated/anchored.
+  async getTickerIntraday(ticker, interval) {
+    if (API_CONFIG.static) {
+      const data = await fetchJSON(`${API_CONFIG.dataBase}/ticker_${ticker}.json`);
+      const intraday = data.intraday && data.intraday[interval];
+      if (!intraday) throw new Error(`no intraday data for ${ticker}/${interval}`);
+      return { ticker: data.ticker, name: data.name, interval, candles: intraday.candles, indicators: intraday.indicators };
+    }
+    return fetchJSON(`/api/ticker/${encodeURIComponent(ticker)}/intraday?interval=${encodeURIComponent(interval)}`);
+  },
+
   async searchUniverse(q, limit = 15) {
     if (API_CONFIG.static) {
       if (!_universeCache) {
