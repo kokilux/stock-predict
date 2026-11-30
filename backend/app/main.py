@@ -22,7 +22,7 @@ from pydantic import BaseModel
 from .backtest import BacktestConfig, buy_and_hold_return, run_signal_backtest
 from .backtest_store import get_metrics, market_pulse
 from .indicators import bollinger_bands, macd, rsi, sma
-from .market_sim import next_tick, synthetic_ohlcv
+from .market_sim import INTRADAY_PRESETS, next_tick, synthetic_intraday_ohlcv, synthetic_ohlcv
 from .scoring import score_stock
 from .strategies import STRATEGIES, build_indicator_frame
 from .universe import load_prime_universe, ticker_lookup
@@ -341,6 +341,65 @@ def api_ticker_detail(ticker: str, strategy: str = DEFAULT_STRATEGY):
         },
         "benchmark_backtest": benchmark_bt,
         "buy_and_hold_return_pct": round(buy_and_hold_return(df) * 100, 1),
+        "data_mode": "simulated",
+    }
+
+
+@app.get("/api/ticker/{ticker}/intraday")
+def api_ticker_intraday(ticker: str, interval: str = "5m"):
+    """Finer-grained (minute/hour) bars for day-trading use — see
+    synthetic_intraday_ohlcv's docstring for why daily-only periods aren't
+    enough and how this is anchored to the daily close for continuity."""
+    preset = INTRADAY_PRESETS.get(interval)
+    if preset is None:
+        raise HTTPException(status_code=404, detail=f"unknown intraday interval '{interval}'")
+
+    info = ticker_lookup().get(ticker)
+    daily_df = synthetic_ohlcv(ticker, n_days=N_DAYS)
+    anchor_price = float(daily_df["Close"].iloc[-1])
+    df = synthetic_intraday_ohlcv(
+        ticker,
+        days=preset["days"],
+        interval_minutes=preset["interval_minutes"],
+        anchor_price=anchor_price,
+    )
+
+    rsi_series = rsi(df["Close"]).fillna(50)
+    macd_line, signal_line, hist = macd(df["Close"])
+    _, upper, lower = bollinger_bands(df["Close"])
+    sma20 = sma(df["Close"], 20)
+    sma50 = sma(df["Close"], 50)
+
+    candles = [
+        {
+            "t": idx.strftime("%Y-%m-%d %H:%M"),
+            "o": round(float(row.Open), 1),
+            "h": round(float(row.High), 1),
+            "l": round(float(row.Low), 1),
+            "c": round(float(row.Close), 1),
+            "v": int(row.Volume),
+        }
+        for idx, row in df.iterrows()
+    ]
+
+    def series(s):
+        return [None if v != v else round(float(v), 2) for v in s]
+
+    return {
+        "ticker": ticker,
+        "name": info["name"] if info else ticker,
+        "interval": interval,
+        "candles": candles,
+        "indicators": {
+            "rsi": series(rsi_series),
+            "macd": series(macd_line),
+            "macd_signal": series(signal_line),
+            "macd_hist": series(hist),
+            "sma20": series(sma20),
+            "sma50": series(sma50),
+            "bb_upper": series(upper),
+            "bb_lower": series(lower),
+        },
         "data_mode": "simulated",
     }
 

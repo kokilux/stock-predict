@@ -366,6 +366,14 @@ body {
 .chart-period-switch button.active {
   color: #04140d; background: var(--cyan); border-color: var(--cyan); font-weight: 700;
 }
+.cps-sep { width: 1px; height: 14px; background: var(--panel-border); margin: 0 2px; }
+/* Intraday (day-trading) buttons get an amber accent instead of cyan so
+   it's visually obvious they're a different data source (synthetic
+   minute/hour bars, not a slice of the daily history) — see sub-task E
+   follow-up: daily-only periods are too coarse for day-trading use. */
+.chart-period-switch button.cps-intraday.active {
+  color: #1a1203; background: var(--amber); border-color: var(--amber); font-weight: 700;
+}
 
 .chart-legend-markers {
   flex: 0 0 auto;

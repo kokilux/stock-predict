@@ -314,6 +314,11 @@ document.addEventListener("click", (e) => {
 // with no non-trading-day gaps) — "1ヶ月" ≈ 21 trading days, etc.
 const CHART_PERIOD_DAYS = { "1m": 21, "3m": 63, "6m": 126, "1y": 252, all: Infinity };
 
+// Day-trading periods aren't a slice of the daily history at all — they map
+// to a separate, finer-grained (minute/hour) dataset fetched on demand from
+// API.getTickerIntraday(). See market_sim.py's synthetic_intraday_ohlcv.
+const INTRADAY_PERIODS = { intraday_5m: "5m", intraday_1h: "1h" };
+
 // Slices the full ticker-detail payload down to the tail window for the
 // currently selected period, without any extra network request — the API
 // already returns the full ~2-year history in one shot, so switching the
@@ -339,28 +344,62 @@ function sliceForPeriod(data, period) {
   };
 }
 
+// Small per-session cache so repeatedly toggling between intraday periods
+// (or resizing the window while one is active) doesn't refire a network
+// request every time — the data is deterministic/seeded anyway.
+const _intradayCache = {};
+
 // Draws all 3 charts for `state.lastTickerDetail` at the currently selected
 // `state.chartPeriod`. Entry/exit markers are matched to visible candles by
 // date inside drawCandles, so passing the strategy's full (unsliced) signal
 // list here is fine — any signal outside the visible window just won't
 // find a matching candle index and is skipped automatically.
-function renderChartsForCurrentPeriod() {
+//
+// Day-trading periods (intraday_5m / intraday_1h) are NOT a slice of this
+// daily data — they fetch a separate minute/hour-resolution dataset. The
+// daily strategy's entry/exit signals and stop/target guide lines aren't
+// meaningful at that resolution, so they're omitted on intraday charts.
+async function renderChartsForCurrentPeriod() {
   const data = state.lastTickerDetail;
   if (!data) return;
-  const { candles, indicators } = sliceForPeriod(data, state.chartPeriod);
+  const period = state.chartPeriod;
+
+  const intradayInterval = INTRADAY_PERIODS[period];
+  if (intradayInterval) {
+    const cacheKey = `${data.ticker}:${intradayInterval}`;
+    let idata = _intradayCache[cacheKey];
+    if (!idata) {
+      try {
+        idata = await API.getTickerIntraday(data.ticker, intradayInterval);
+        _intradayCache[cacheKey] = idata;
+      } catch (e) {
+        console.error("intraday fetch failed", e);
+        return;
+      }
+    }
+    // Guard against a race: the user may have switched ticker/period again
+    // while this fetch was in flight.
+    if (state.chartPeriod !== period || state.lastTickerDetail !== data) return;
+    drawCandles(idata.candles, idata.indicators, null, null);
+    drawRSI(idata.indicators.rsi);
+    drawMACD(idata.indicators.macd, idata.indicators.macd_signal, idata.indicators.macd_hist);
+    return;
+  }
+
+  const { candles, indicators } = sliceForPeriod(data, period);
   drawCandles(candles, indicators, data.strategy.signals, data.strategy);
   drawRSI(indicators.rsi);
   drawMACD(indicators.macd, indicators.macd_signal, indicators.macd_hist);
 }
 
-document.getElementById("chart-period-switch").addEventListener("click", (e) => {
+document.getElementById("chart-period-switch").addEventListener("click", async (e) => {
   const btn = e.target.closest("button[data-period]");
   if (!btn) return;
   state.chartPeriod = btn.dataset.period;
   document
     .querySelectorAll("#chart-period-switch button")
     .forEach((b) => b.classList.toggle("active", b === btn));
-  renderChartsForCurrentPeriod();
+  await renderChartsForCurrentPeriod();
 });
 
 // ---------------------------------------------------------------------
@@ -388,7 +427,7 @@ async function selectTicker(ticker) {
       sendWatchlist();
     }
 
-    renderChartsForCurrentPeriod();
+    await renderChartsForCurrentPeriod();
   } catch (e) {
     console.error("ticker load failed", e);
     document.getElementById("ticker-name").textContent = ticker;
