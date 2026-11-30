@@ -134,14 +134,25 @@ body {
   padding: 14px;
   flex: 1 1 auto;
   min-height: 0;
-  overflow: hidden;
+  /* Safety net, not the primary layout mechanism: the flex-basis/min-height
+     rules below are tuned so everything fits without scrolling on typical
+     screens, but if cumulative panel content (chart + legends + banners +
+     strategy cards, all of which keep growing as features get added) ever
+     exceeds the viewport anyway, this scrolls the page instead of silently
+     clipping a panel to zero height, which is what `overflow: hidden` here
+     did previously — a taller strategy bar pushed the whole main row (and
+     the candle chart inside it) to ~0px with no visible sign anything was
+     wrong. Content should never just vanish. */
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 .strategy-bar-panel { grid-column: 1 / -1; }
 .left-panel, .center-panel, .right-panel {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 .panel {
   background: linear-gradient(180deg, rgba(10,32,40,0.55), rgba(4,10,14,0.65));
@@ -235,9 +246,9 @@ body {
 /* The candle chart grows/shrinks to fill whatever vertical room chart-area
    has (so it never needs its own scrollbar); RSI/MACD stay compact fixed
    strips underneath it. */
-#candles { flex: 1 1 0; min-height: 200px; }
-#rsi-chart { flex: 0 0 92px; }
-#macd-chart { flex: 0 0 92px; }
+#candles { flex: 1 1 0; min-height: 180px; }
+#rsi-chart { flex: 0 0 80px; }
+#macd-chart { flex: 0 0 80px; }
 
 .corner { position: absolute; width: 18px; height: 18px; border: 2px solid var(--cyan-dim); opacity: 0.7; }
 .corner.tl { top: 6px; left: 6px; border-right: none; border-bottom: none; }
@@ -245,11 +256,25 @@ body {
 .corner.bl { bottom: 6px; left: 6px; border-right: none; border-top: none; }
 .corner.br { bottom: 6px; right: 6px; border-left: none; border-top: none; }
 
-/* --- strategy selector --- */
+/* --- strategy selector ---
+   The whole panel is height-capped (see .strategy-bar-panel below) so it
+   can never crowd out the main dashboard row underneath it just because a
+   card's text got a little longer — a taller top row used to silently
+   shrink the chart to near-zero height. Cards are a fixed height and clip
+   (rather than grow) any content that doesn't fit, which keeps that cap
+   meaningful. */
+.strategy-bar-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: 250px;
+}
 .strategy-bar {
   display: flex;
   gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-x: auto;
+  overflow-y: hidden;
   padding-bottom: 4px;
 }
 .strategy-card {
@@ -261,6 +286,7 @@ body {
   background: rgba(255,255,255,0.02);
   transition: border-color 0.15s, background 0.15s, transform 0.1s;
   position: relative;
+  overflow: hidden;
 }
 .strategy-card:hover { background: rgba(46,243,255,0.06); transform: translateY(-1px); }
 .strategy-card.active {
@@ -284,13 +310,23 @@ body {
 .strategy-card .sc-stats b.pos { color: var(--green); }
 .strategy-card .sc-stats b.neg { color: var(--red); }
 .strategy-card .star { color: var(--green); margin-right: 4px; }
-.strategy-card .sc-evidence { font-size: 9px; color: var(--muted); margin-top: 6px; display: block; border-top: 1px solid var(--panel-border); padding-top: 5px; line-height: 1.5; }
+.strategy-card .sc-evidence {
+  font-size: 9px; color: var(--muted); margin-top: 6px; display: block;
+  border-top: 1px solid var(--panel-border); padding-top: 5px; line-height: 1.4;
+  max-height: 34px; overflow: hidden;
+}
 .strategy-card .sc-evidence b { color: var(--text); }
 
-/* --- verdict methodology note (above strategy cards) --- */
+/* --- verdict methodology note (above strategy cards) ---
+   Kept to a single clipped line by design (full text is in the `title`
+   tooltip) specifically so this panel's height stays predictable and the
+   .strategy-bar-panel max-height above doesn't have to guess how many
+   lines a longer explanation might wrap to. */
 .verdict-note {
-  font-size: 10px; color: var(--muted); line-height: 1.6; margin-bottom: 8px;
-  padding: 6px 8px; border: 1px solid var(--panel-border); border-radius: 6px; background: rgba(0,0,0,0.15);
+  flex: 0 0 auto;
+  font-size: 10px; color: var(--muted); line-height: 1.4; margin-bottom: 8px;
+  padding: 5px 8px; border: 1px solid var(--panel-border); border-radius: 6px; background: rgba(0,0,0,0.15);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: help;
 }
 .verdict-note b { padding: 1px 5px; border-radius: 8px; border: 1px solid currentColor; font-size: 9px; }
 .verdict-note .v-rec { color: var(--green); }
@@ -311,8 +347,8 @@ body {
 /* --- beginner-friendly "what to do now" callout --- */
 .action-callout {
   flex: 0 0 auto;
-  display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center;
-  font-size: 12px; padding: 8px 12px; border-radius: 6px; margin-bottom: 8px;
+  display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center;
+  font-size: 11px; padding: 6px 12px; border-radius: 6px; margin-bottom: 6px;
 }
 .action-callout.buy {
   background: rgba(53,255,176,0.08); border: 1px solid var(--green); color: var(--text);
@@ -379,15 +415,34 @@ body {
 @media (max-width: 1100px) {
   /* Below this width the 3 columns stack vertically, so there's no longer
      a fixed-height row to fit them into — let the page scroll naturally
-     instead of clipping panels to the viewport. */
+     instead of clipping panels to the viewport.
+
+     IMPORTANT: `.grid` is a flex child of <body> with `flex: 1 1 auto` at
+     the base (desktop) layout, which makes it stretch to fill the exact
+     leftover viewport height — that's what makes the desktop grid's
+     `minmax(0,1fr)` row work. In this stacked mobile layout we instead
+     want `.grid` to grow to fit its *actual* content (four full panels
+     stacked, taller than one screen) and let the page scroll. Overriding
+     `grid-template-rows`/`height` alone does NOT achieve that: the flex
+     item still gets force-grown to fill the viewport by `flex: 1 1 auto`,
+     so the grid's own rows end up fighting over that fixed, too-small
+     height — every row shrinks to a near-equal fraction of one screen,
+     and each panel's taller real content (fixed-size gauge, chart,
+     scrolling lists) then spills out over the next panel because of
+     `overflow: visible`, rendering as overlapping garbage. Setting
+     `flex: none` here is the actual fix: it frees `.grid` to size to its
+     content instead of the viewport, so `grid-template-rows: auto auto
+     auto auto` can give each panel the height it actually needs and nothing
+     overlaps. */
   body { overflow-y: auto; }
   .grid {
+    flex: none;
     grid-template-columns: 1fr;
     grid-template-rows: auto auto auto auto;
     height: auto;
     overflow: visible;
   }
-  .left-panel, .center-panel, .right-panel { overflow: visible; }
+  .left-panel, .center-panel, .right-panel { overflow: visible; min-height: auto; }
   .watchlist, .screener-list { flex: none; max-height: 280px; }
   .chart-area { flex: none; overflow: visible; }
   #candles { flex: none; height: 300px; min-height: 0; }
