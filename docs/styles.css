@@ -23,6 +23,13 @@ html, body {
   overflow-x: hidden;
   letter-spacing: 0.02em;
 }
+body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+.topbar { flex: 0 0 auto; }
+.footer { flex: 0 0 auto; }
 
 /* --- decorative overlays --- */
 .scanlines {
@@ -111,16 +118,31 @@ html, body {
   text-shadow: 0 0 8px rgba(46,243,255,0.6);
 }
 
-/* --- layout --- */
+/* --- layout ---
+   `.grid` is a flex child of `<body>` (flex: 1 1 auto, see above), so it
+   always receives a *definite* height = viewport minus the topbar/footer.
+   That definite height is what lets `grid-template-rows: auto minmax(0,1fr)`
+   correctly give row 2 "whatever's left" instead of growing to fit the
+   tallest column's content (which is what happened with the old
+   `min-height` + unconstrained vh-based inner lists, and made the AI
+   screener column stretch far past the chart/watchlist columns). */
 .grid {
   display: grid;
   grid-template-columns: 300px 1fr 320px;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto minmax(0, 1fr);
   gap: 14px;
   padding: 14px;
-  min-height: calc(100vh - 110px);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
 }
 .strategy-bar-panel { grid-column: 1 / -1; }
+.left-panel, .center-panel, .right-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
 .panel {
   background: linear-gradient(180deg, rgba(10,32,40,0.55), rgba(4,10,14,0.65));
   border: 1px solid var(--panel-border);
@@ -130,6 +152,7 @@ html, body {
   box-shadow: 0 0 24px rgba(0,0,0,0.5), inset 0 0 40px rgba(46,243,255,0.02);
 }
 .panel-title {
+  flex: 0 0 auto;
   font-size: 12px; letter-spacing: 0.14em; color: var(--cyan);
   text-transform: uppercase; margin-bottom: 10px;
   border-bottom: 1px solid var(--panel-border); padding-bottom: 6px;
@@ -137,7 +160,7 @@ html, body {
 .panel-title .hint { color: var(--muted); font-weight: 400; }
 
 /* --- gauge --- */
-.gauge-wrap { position: relative; width: 220px; height: 220px; margin: 6px auto; }
+.gauge-wrap { flex: 0 0 auto; position: relative; width: 220px; height: 220px; margin: 6px auto; }
 .gauge-label {
   position: absolute; inset: 0; display: flex; flex-direction: column;
   align-items: center; justify-content: center;
@@ -148,6 +171,7 @@ html, body {
 }
 .gauge-caption { font-size: 10px; color: var(--muted); letter-spacing: 0.14em; margin-top: 4px; }
 .regime-badge {
+  flex: 0 0 auto;
   text-align: center; margin: 8px auto 4px; width: fit-content;
   padding: 4px 16px; border-radius: 4px; font-size: 12px; letter-spacing: 0.16em;
   border: 1px solid var(--cyan-dim); color: var(--cyan);
@@ -155,7 +179,7 @@ html, body {
 .regime-badge.risk-on { color: var(--green); border-color: var(--green); box-shadow: 0 0 10px rgba(53,255,176,0.3); }
 .regime-badge.risk-off { color: var(--red); border-color: var(--red); box-shadow: 0 0 10px rgba(255,77,94,0.3); }
 
-.stat-row { display: flex; gap: 10px; margin-top: 10px; }
+.stat-row { flex: 0 0 auto; display: flex; gap: 10px; margin-top: 10px; }
 .stat {
   flex: 1; background: rgba(46,243,255,0.04); border: 1px solid var(--panel-border);
   border-radius: 6px; padding: 8px 10px;
@@ -164,7 +188,7 @@ html, body {
 .stat-value { font-size: 17px; color: var(--text); margin-top: 2px; }
 
 /* --- watchlist --- */
-.watchlist { display: flex; flex-direction: column; gap: 6px; max-height: 230px; overflow-y: auto; }
+.watchlist { display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 60px; overflow-y: auto; }
 .wl-item {
   display: flex; justify-content: space-between; align-items: center;
   padding: 6px 8px; border: 1px solid var(--panel-border); border-radius: 6px;
@@ -177,8 +201,7 @@ html, body {
 .wl-change.down { color: var(--red); }
 
 /* --- center panel --- */
-.center-panel { display: flex; flex-direction: column; }
-.center-header { display: flex; align-items: center; gap: 16px; margin-bottom: 10px; flex-wrap: wrap; }
+.center-header { flex: 0 0 auto; display: flex; align-items: center; gap: 16px; margin-bottom: 10px; flex-wrap: wrap; }
 .search-wrap { position: relative; width: 280px; }
 #search {
   width: 100%; background: rgba(0,0,0,0.3); border: 1px solid var(--panel-border);
@@ -200,7 +223,7 @@ html, body {
 .ticker-price.up { color: var(--green); }
 .ticker-price.down { color: var(--red); }
 
-.chart-area { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+.chart-area { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
 #candles, #rsi-chart, #macd-chart { width: 100%; display: block; background: rgba(0,0,0,0.25); border-radius: 6px; }
 
 .corner { position: absolute; width: 18px; height: 18px; border: 2px solid var(--cyan-dim); opacity: 0.7; }
@@ -251,6 +274,7 @@ html, body {
 
 /* --- strategy result bar (center panel, selected ticker) --- */
 .strategy-result-bar {
+  flex: 0 0 auto;
   display: flex; gap: 14px; flex-wrap: wrap; font-size: 11px; color: var(--muted);
   border: 1px dashed var(--panel-border); border-radius: 6px; padding: 6px 10px; margin-bottom: 8px;
 }
@@ -259,6 +283,7 @@ html, body {
 .strategy-result-bar .neg { color: var(--red); }
 
 .chart-legend-markers {
+  flex: 0 0 auto;
   display: flex; gap: 16px; font-size: 10px; color: var(--muted); margin-top: 4px; justify-content: flex-end;
 }
 .chart-legend-markers .mk { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
@@ -267,8 +292,8 @@ html, body {
 .chart-legend-markers .mk.exit-loss { background: var(--red); }
 
 /* --- screener --- */
-.screener-updated { font-size: 10px; color: var(--muted); margin-bottom: 8px; }
-.screener-list { display: flex; flex-direction: column; gap: 8px; max-height: 78vh; overflow-y: auto; }
+.screener-updated { font-size: 10px; color: var(--muted); margin-bottom: 8px; flex: 0 0 auto; }
+.screener-list { display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 60px; overflow-y: auto; }
 .sc-row {
   border: 1px solid var(--panel-border); border-radius: 8px; padding: 8px 10px;
   cursor: pointer; transition: background 0.15s, border-color 0.15s;
@@ -297,5 +322,17 @@ html, body {
 ::-webkit-scrollbar-track { background: transparent; }
 
 @media (max-width: 1100px) {
-  .grid { grid-template-columns: 1fr; }
+  /* Below this width the 3 columns stack vertically, so there's no longer
+     a fixed-height row to fit them into — let the page scroll naturally
+     instead of clipping panels to the viewport. */
+  body { overflow-y: auto; }
+  .grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto auto auto;
+    height: auto;
+    overflow: visible;
+  }
+  .left-panel, .center-panel, .right-panel { overflow: visible; }
+  .watchlist, .screener-list { flex: none; max-height: 280px; }
+  .chart-area { flex: none; overflow: visible; }
 }
