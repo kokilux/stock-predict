@@ -415,15 +415,34 @@ body {
 @media (max-width: 1100px) {
   /* Below this width the 3 columns stack vertically, so there's no longer
      a fixed-height row to fit them into — let the page scroll naturally
-     instead of clipping panels to the viewport. */
+     instead of clipping panels to the viewport.
+
+     IMPORTANT: `.grid` is a flex child of <body> with `flex: 1 1 auto` at
+     the base (desktop) layout, which makes it stretch to fill the exact
+     leftover viewport height — that's what makes the desktop grid's
+     `minmax(0,1fr)` row work. In this stacked mobile layout we instead
+     want `.grid` to grow to fit its *actual* content (four full panels
+     stacked, taller than one screen) and let the page scroll. Overriding
+     `grid-template-rows`/`height` alone does NOT achieve that: the flex
+     item still gets force-grown to fill the viewport by `flex: 1 1 auto`,
+     so the grid's own rows end up fighting over that fixed, too-small
+     height — every row shrinks to a near-equal fraction of one screen,
+     and each panel's taller real content (fixed-size gauge, chart,
+     scrolling lists) then spills out over the next panel because of
+     `overflow: visible`, rendering as overlapping garbage. Setting
+     `flex: none` here is the actual fix: it frees `.grid` to size to its
+     content instead of the viewport, so `grid-template-rows: auto auto
+     auto auto` can give each panel the height it actually needs and nothing
+     overlaps. */
   body { overflow-y: auto; }
   .grid {
+    flex: none;
     grid-template-columns: 1fr;
     grid-template-rows: auto auto auto auto;
     height: auto;
     overflow: visible;
   }
-  .left-panel, .center-panel, .right-panel { overflow: visible; }
+  .left-panel, .center-panel, .right-panel { overflow: visible; min-height: auto; }
   .watchlist, .screener-list { flex: none; max-height: 280px; }
   .chart-area { flex: none; overflow: visible; }
   #candles { flex: none; height: 300px; min-height: 0; }
