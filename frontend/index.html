@@ -32,9 +32,16 @@
   <!-- STRATEGY SELECTOR: full width, spans all 3 columns -->
   <section class="panel strategy-bar-panel">
     <div class="panel-title">投資戦略セレクター <span class="hint">// BACKTESTED STRATEGY ARRAY — 詳細は STRATEGIES.md</span></div>
-    <div class="verdict-note" title="RECOMMENDED = 検証銘柄の30%以上で取引が発生し、かつ平均シャープレシオ>0.2 / CONDITIONAL = 平均シャープレシオ0〜0.2（プラスだがシグナル頻度が低い） / NOT REC. = 平均シャープレシオがマイナス / LOW DATA = 取引が発生した銘柄が30%未満でサンプル不足。すべて過去の疑似データによるバックテスト結果に基づく機械的な判定で、投資助言ではありません。">
-      判定基準（過去データのバックテストに基づく機械的な判定・投資助言ではありません）: 平均シャープレシオと取引発生率で RECOMMENDED / CONDITIONAL / NOT REC. / LOW DATA を判定 — カーソルを乗せると詳細表示
-    </div>
+    <details class="verdict-note info-disclosure">
+      <summary>判定基準について（RECOMMENDED / CONDITIONAL / NOT REC. / LOW DATA とは？ タップで詳細）</summary>
+      <div class="info-disclosure-body">
+        <b class="v-rec">RECOMMENDED</b> = 検証銘柄の30%以上で取引が発生し、かつ平均シャープレシオ&gt;0.2　/
+        <b class="v-cond">CONDITIONAL</b> = 平均シャープレシオ0〜0.2（プラスだがシグナル頻度が低い）　/
+        <b class="v-not">NOT REC.</b> = 平均シャープレシオがマイナス　/
+        <b class="v-low">LOW DATA</b> = 取引が発生した銘柄が30%未満でサンプル不足<br/>
+        すべて過去の疑似データによるバックテスト結果に基づく機械的な判定です。投資助言ではありません。
+      </div>
+    </details>
     <div class="strategy-bar" id="strategy-bar"></div>
   </section>
 
@@ -111,19 +118,26 @@
   <section class="panel right-panel">
     <div class="panel-title">AI スクリーナー <span class="hint" id="screener-strategy-hint">// TOP CONFIDENCE</span></div>
     <div class="screener-updated" id="screener-updated">updated --</div>
-    <div class="screener-help">緑枠＝本日エントリー条件を満たした銘柄（上位に自動表示）。AIコンフィデンスはバックテスト成績×シグナル強度の目安で、将来の成績を保証するものではありません。</div>
+    <details class="screener-help info-disclosure">
+      <summary>この一覧の見方（タップで詳細）</summary>
+      <div class="info-disclosure-body">緑枠＝本日エントリー条件を満たした銘柄（上位に自動表示）。AIコンフィデンスはバックテスト成績×シグナル強度の目安で、将来の成績を保証するものではありません。</div>
+    </details>
     <div class="screener-list" id="screener-list"></div>
   </section>
 </main>
 
 <footer class="footer">
-  <span class="footer-dot">●</span>
-  SIMULATED MARKET DATA — このサンドボックスは Yahoo Finance 等の市場データAPIに到達できないため、
-  価格は <code>backtest_metrics.json</code>（本リポジトリの実バックテスト結果）由来のドリフト/ボラティリティで
-  生成した疑似データです。本番運用では <code>market_sim.py</code> を実データ取得に差し替えてください。
-  投資助言ではありません。
-  <br />
-  <span class="footer-refresh">⟲ 更新頻度: MARKET PULSE（左上ゲージ）30秒ごと / 戦略成績・AIスクリーナー60秒ごと再計算 / ウォッチリストの価格は1秒ごとに擬似ティック配信 / 個別銘柄チャート・バックテストは銘柄選択または戦略切替のタイミングで計算</span>
+  <span class="footer-dot">●</span>SIMULATED MARKET DATA（投資助言ではありません）
+  <details class="info-disclosure" style="display:inline-block; margin-left:8px;">
+    <summary>詳細・更新頻度</summary>
+    <div class="info-disclosure-body">
+      このサンドボックスは Yahoo Finance 等の市場データAPIに到達できないため、
+      価格は <code>backtest_metrics.json</code>（本リポジトリの実バックテスト結果）由来のドリフト/ボラティリティで
+      生成した疑似データです。本番運用では <code>market_sim.py</code> を実データ取得に差し替えてください。
+      投資助言ではありません。
+      <span class="footer-refresh">⟲ 更新頻度: MARKET PULSE（左上ゲージ）30秒ごと / 戦略成績・AIスクリーナー60秒ごと再計算 / ウォッチリストの価格は1秒ごとに擬似ティック配信 / 個別銘柄チャート・バックテストは銘柄選択または戦略切替のタイミングで計算</span>
+    </div>
+  </details>
 </footer>
 
 <script src="api.js"></script>
