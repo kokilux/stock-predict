@@ -165,12 +165,20 @@ function renderStrategyBar() {
         <div>CAGR<b>${fmtPct(s.aggregate.avg_cagr_pct, 1)}</b></div>
         <div>勝率<b>${fmtNum(s.aggregate.avg_win_rate_pct, 1)}%</b></div>
       </div>
-      <span class="sc-evidence">
-        ${s.verdict_ja || ""}<br/>
-        検証: <b>${s.aggregate.coverage}/${s.aggregate.sample_size}銘柄</b>で取引発生　
-        想定保有: <b>${s.horizon_days}営業日</b>　損切<b class="neg">-${Math.round(s.stop_loss_pct * 100)}%</b>／利確<b class="pos">+${Math.round(s.take_profit_pct * 100)}%</b>目安
-      </span>`;
-    div.addEventListener("click", () => selectStrategy(s.id));
+      <details class="sc-toggle info-disclosure">
+        <summary>根拠・条件を見る</summary>
+        <div class="info-disclosure-body sc-evidence">
+          ${s.verdict_ja || ""}<br/>
+          検証: <b>${s.aggregate.coverage}/${s.aggregate.sample_size}銘柄</b>で取引発生　
+          想定保有: <b>${s.horizon_days}営業日</b>　損切<b class="neg">-${Math.round(s.stop_loss_pct * 100)}%</b>／利確<b class="pos">+${Math.round(s.take_profit_pct * 100)}%</b>目安
+        </div>
+      </details>`;
+    div.addEventListener("click", (e) => {
+      // Let the per-card "根拠・条件を見る" disclosure toggle open/close
+      // without also switching the selected strategy underneath it.
+      if (e.target.closest(".sc-toggle")) return;
+      selectStrategy(s.id);
+    });
     bar.appendChild(div);
   });
 }
@@ -201,7 +209,12 @@ async function loadScreener() {
       if (a.active_signal !== b.active_signal) return a.active_signal ? -1 : 1;
       return b.ai_confidence - a.ai_confidence;
     });
-    sortedRows.forEach((row) => {
+    // Show only the top picks by default — a full 25-row list makes this
+    // column far taller than the rest of the page for little benefit, and
+    // most users only care about the top few candidates. The rest stays
+    // one click away instead of forcing everyone to scroll past it.
+    const COLLAPSED_COUNT = 8;
+    const makeRow = (row) => {
       const div = document.createElement("div");
       div.className = "sc-row" + (row.active_signal ? " buy-signal" : "");
       div.innerHTML = `
@@ -217,8 +230,21 @@ async function loadScreener() {
           <span>取引 <b>${row.backtest.n_trades ?? "--"}回</b></span>
         </div>`;
       div.addEventListener("click", () => selectTicker(row.ticker));
-      list.appendChild(div);
-    });
+      return div;
+    };
+    sortedRows.slice(0, COLLAPSED_COUNT).forEach((row) => list.appendChild(makeRow(row)));
+    if (sortedRows.length > COLLAPSED_COUNT) {
+      const rest = sortedRows.slice(COLLAPSED_COUNT);
+      const moreBtn = document.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.className = "sc-more-btn";
+      moreBtn.textContent = `もっと見る（+${rest.length}件）`;
+      moreBtn.addEventListener("click", () => {
+        rest.forEach((row) => list.insertBefore(makeRow(row), moreBtn));
+        moreBtn.remove();
+      });
+      list.appendChild(moreBtn);
+    }
     const updated = new Date(data.updated_at * 1000);
     document.getElementById("screener-updated").textContent =
       "updated " + updated.toLocaleTimeString("ja-JP", { hour12: false });
