@@ -98,6 +98,15 @@
     <div class="strategy-result-bar" id="strategy-result-bar"></div>
     <div class="action-callout" id="action-callout" style="display:none;"></div>
 
+    <div class="chart-period-switch" id="chart-period-switch">
+      <span class="cps-label">表示期間</span>
+      <button type="button" data-period="1m">1ヶ月</button>
+      <button type="button" data-period="3m">3ヶ月</button>
+      <button type="button" data-period="6m">6ヶ月</button>
+      <button type="button" data-period="1y">1年</button>
+      <button type="button" data-period="all" class="active">全期間</button>
+    </div>
+
     <div class="chart-area">
       <canvas id="candles" height="340"></canvas>
       <canvas id="rsi-chart" height="90"></canvas>
