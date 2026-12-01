@@ -14,6 +14,23 @@ const state = {
 };
 
 // ---------------------------------------------------------------------
+// Live/simulated data-mode indicator (footer)
+// ---------------------------------------------------------------------
+// Reflects whether the currently selected ticker's price/chart came from
+// the real Yahoo Finance feed (via vercel-api) or the simulated fallback —
+// see API.getTickerDetail / withLiveDailyOverlay in api.js.
+function updateDataModeFooter(dataMode) {
+  const dot = document.getElementById("footer-dot");
+  const label = document.getElementById("data-mode-label");
+  if (!dot || !label) return;
+  const isLive = dataMode === "live";
+  dot.classList.toggle("live", isLive);
+  label.textContent = isLive
+    ? "LIVE MARKET DATA（Yahoo Finance経由・日足終値）（投資助言ではありません）"
+    : "SIMULATED MARKET DATA（投資助言ではありません）";
+}
+
+// ---------------------------------------------------------------------
 // Clock
 // ---------------------------------------------------------------------
 function tickClock() {
@@ -419,6 +436,7 @@ async function selectTicker(ticker) {
     document.getElementById("ticker-price").textContent = last.c.toLocaleString();
     renderStrategyResultBar(data);
     renderActionCallout(data, last.c);
+    updateDataModeFooter(data.data_mode);
 
     if (!state.watchlist.includes(ticker)) {
       state.watchlist.unshift(ticker);

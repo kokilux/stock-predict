@@ -320,7 +320,7 @@ def build():
         json.dump({"results": sample}, f, ensure_ascii=False)
 
     # --- copy + patch frontend ------------------------------------------
-    for name in ["index.html", "styles.css", "app.js", "api.js"]:
+    for name in ["index.html", "styles.css", "app.js", "api.js", "indicators.js"]:
         shutil.copy(FRONTEND_DIR / name, DOCS_DIR / name)
 
     index_path = DOCS_DIR / "index.html"
@@ -330,10 +330,11 @@ def build():
         ' window.STATIC_BUILD_TIME = "' + time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now)) + '";</script>\n'
     )
     html = html.replace('<script src="api.js"></script>', config_script + '<script src="api.js"></script>')
-    html = html.replace(
-        "SIMULATED MARKET DATA",
-        "SIMULATED MARKET DATA (GitHub Pages 静的ビルド / ライブAPIなし)",
-    )
+    # NOTE: this static build no longer force-labels itself "no live API" —
+    # api.js's live-data overlay (vercel-api/history.js, Yahoo Finance) is a
+    # plain cross-origin fetch from the browser, so it works identically on
+    # GitHub Pages and in dynamic/dev mode. The footer's LIVE/SIMULATED
+    # wording is set dynamically per-ticker by app.js::updateDataModeFooter.
     index_path.write_text(html, encoding="utf-8")
 
     # .nojekyll so GitHub Pages serves the data/ dir and files starting with _ as-is

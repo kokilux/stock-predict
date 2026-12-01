@@ -425,6 +425,7 @@ body {
   position: relative; z-index: 5;
 }
 .footer-dot { color: var(--amber); margin-right: 6px; }
+.footer-dot.live { color: var(--green); }
 .footer code { color: var(--cyan-dim); }
 .footer-refresh { display: block; margin-top: 4px; color: var(--cyan-dim); }
 .footer .info-disclosure > summary { color: var(--muted); display: inline; }
