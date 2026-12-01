@@ -35,6 +35,12 @@ from app.universe import load_prime_universe, ticker_lookup  # noqa: E402
 FRONTEND_DIR = REPO_ROOT / "frontend"
 DOCS_DIR = REPO_ROOT / "docs"
 DATA_DIR = DOCS_DIR / "data"
+VERCEL_API_DIR = REPO_ROOT / "vercel-api"
+WEB_DIR = REPO_ROOT / "web"  # unified Vercel deployment: same static dashboard
+# + the live-data API, served from one origin (see web/README.md). GitHub
+# Pages (docs/) is kept as a secondary, API-less mirror that reaches the
+# same Vercel API cross-origin.
+LIVE_API_URL = "https://stock-predict-live-api.vercel.app"
 
 N_DAYS = 500
 STATIC_UNIVERSE_SIZE = 220  # matches backend's live sample size; keeps the
@@ -319,15 +325,22 @@ def build():
     with open(DATA_DIR / "universe.json", "w", encoding="utf-8") as f:
         json.dump({"results": sample}, f, ensure_ascii=False)
 
-    # --- copy + patch frontend ------------------------------------------
+    # --- copy + patch frontend (docs/ = GitHub Pages mirror) -------------
     for name in ["index.html", "styles.css", "app.js", "api.js", "indicators.js"]:
         shutil.copy(FRONTEND_DIR / name, DOCS_DIR / name)
 
+    build_time = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now))
+
     index_path = DOCS_DIR / "index.html"
     html = index_path.read_text(encoding="utf-8")
+    # docs/ (GitHub Pages) has no API of its own, so it must point
+    # liveApiBase at the standalone Vercel project explicitly — api.js's
+    # own default is same-origin relative, which only resolves correctly
+    # when the dashboard is served from the unified Vercel deployment (web/).
     config_script = (
-        '<script>window.API_CONFIG = { static: true, dataBase: "./data" };'
-        ' window.STATIC_BUILD_TIME = "' + time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now)) + '";</script>\n'
+        '<script>window.API_CONFIG = { static: true, dataBase: "./data",'
+        f' liveApiBase: "{LIVE_API_URL}" }};'
+        f' window.STATIC_BUILD_TIME = "{build_time}";</script>\n'
     )
     html = html.replace('<script src="api.js"></script>', config_script + '<script src="api.js"></script>')
     # NOTE: this static build no longer force-labels itself "no live API" —
@@ -344,6 +357,35 @@ def build():
     size_mb = sum(f.stat().st_size for f in DOCS_DIR.rglob("*") if f.is_file()) / 1_000_000
     n_files = sum(1 for _ in DOCS_DIR.rglob("*") if _.is_file())
     print(f"done in {elapsed:.1f}s -> {DOCS_DIR} ({n_files} files, {size_mb:.1f} MB)")
+
+    # --- web/ = unified Vercel deployment (dashboard + /api/history) -----
+    # Same generated data + frontend as docs/, plus the serverless function,
+    # so the whole dashboard is served from one origin with no CORS needed.
+    if WEB_DIR.exists():
+        shutil.rmtree(WEB_DIR)
+    WEB_DIR.mkdir(parents=True)
+    # A real copy, not a symlink: Vercel's static-file upload step does not
+    # follow symlinks that point outside the deployment's rootDirectory, so
+    # a symlinked web/data/ silently 404s in production (confirmed by
+    # deploying and testing both ways) even though it works locally.
+    shutil.copytree(DATA_DIR, WEB_DIR / "data")
+    for name in ["styles.css", "app.js", "api.js", "indicators.js"]:
+        shutil.copy(FRONTEND_DIR / name, WEB_DIR / name)
+    # index.html: same static-mode config, but liveApiBase is left unset so
+    # api.js's default (same-origin, relative "/api/history") applies.
+    web_html = (FRONTEND_DIR / "index.html").read_text(encoding="utf-8")
+    web_config_script = (
+        '<script>window.API_CONFIG = { static: true, dataBase: "./data" };'
+        f' window.STATIC_BUILD_TIME = "{build_time}";</script>\n'
+    )
+    web_html = web_html.replace('<script src="api.js"></script>', web_config_script + '<script src="api.js"></script>')
+    (WEB_DIR / "index.html").write_text(web_html, encoding="utf-8")
+    shutil.copytree(VERCEL_API_DIR / "api", WEB_DIR / "api")
+    shutil.copy(VERCEL_API_DIR / "package.json", WEB_DIR / "package.json")
+
+    web_size_mb = sum(f.stat().st_size for f in WEB_DIR.rglob("*") if f.is_file()) / 1_000_000
+    web_n_files = sum(1 for _ in WEB_DIR.rglob("*") if _.is_file())
+    print(f"done            -> {WEB_DIR} ({web_n_files} files, {web_size_mb:.1f} MB)")
 
 
 if __name__ == "__main__":
