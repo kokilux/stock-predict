@@ -200,99 +200,13 @@ const API = {
     }
     return fetchJSON(`/api/universe/search?q=${encodeURIComponent(q)}&limit=${limit}`);
   },
-
-  connectLiveFeed(onTick, onStatus) {
-    return API_CONFIG.static ? new StaticLiveFeed(onTick, onStatus) : new WsLiveFeed(onTick, onStatus);
-  },
 };
 
-// ---------------------------------------------------------------------
-// Dynamic mode: real WebSocket to the FastAPI backend.
-// ---------------------------------------------------------------------
-class WsLiveFeed {
-  constructor(onTick, onStatus) {
-    this.onTick = onTick;
-    this.onStatus = onStatus;
-    this.watch = [];
-    this._connect();
-  }
-  _connect() {
-    const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    this.ws = new WebSocket(`${proto}//${location.host}/ws/ticks`);
-    this.ws.addEventListener("open", () => {
-      this.onStatus("ok");
-      this.send(this.watch);
-    });
-    this.ws.addEventListener("close", () => {
-      this.onStatus("reconnecting");
-      setTimeout(() => this._connect(), 2000);
-    });
-    this.ws.addEventListener("message", (ev) => {
-      const data = JSON.parse(ev.data);
-      this.onTick(data.ticks);
-    });
-  }
-  send(tickers) {
-    this.watch = tickers;
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({ tickers }));
-    }
-  }
-}
-
-// ---------------------------------------------------------------------
-// Static mode (GitHub Pages): no server, so we simulate live ticks
-// in-browser using each ticker's pre-baked annualised volatility.
-// ---------------------------------------------------------------------
-class StaticLiveFeed {
-  constructor(onTick, onStatus) {
-    this.onTick = onTick;
-    this.watch = [];
-    this.lastPrices = {};
-    this.vols = {};
-    onStatus("ok");
-    this.timer = setInterval(() => this._tick(), 1000);
-  }
-  async send(tickers) {
-    this.watch = tickers;
-    await Promise.all(
-      tickers.map(async (t) => {
-        if (t in this.lastPrices) return;
-        try {
-          const data = await fetchJSON(`${API_CONFIG.dataBase}/ticker_${t}.json`);
-          const lastCandle = data.candles[data.candles.length - 1];
-          this.vols[t] = data.ann_vol || 0.3;
-          // Prefer the real latest daily close as the seed for the
-          // per-second simulated jitter, so the watchlist at least starts
-          // from an actual market price — the 1s-tick movement itself
-          // stays simulated (real intraday ticks are out of scope for now,
-          // see vercel-api/README.md).
-          const liveCandles = await fetchLiveDailyCandles(t);
-          this.lastPrices[t] = liveCandles ? liveCandles[liveCandles.length - 1].c : lastCandle.c;
-        } catch (e) {
-          this.lastPrices[t] = this.lastPrices[t] || 1000;
-          this.vols[t] = 0.3;
-        }
-      })
-    );
-  }
-  _tick() {
-    const payload = this.watch.map((t) => {
-      const vol = this.vols[t] || 0.3;
-      const tickVol = Math.max(vol, 0.05) / Math.sqrt(252) / 12;
-      const changePct = _randNormal() * tickVol;
-      const base = this.lastPrices[t] || 1000;
-      const price = Math.max(1, base * (1 + changePct));
-      this.lastPrices[t] = price;
-      return { ticker: t, price: Math.round(price * 10) / 10, change_pct: Math.round(changePct * 100 * 1000) / 1000 };
-    });
-    if (payload.length) this.onTick(payload);
-  }
-}
-
-function _randNormal() {
-  let u = 0, v = 0;
-  while (u === 0) u = Math.random();
-  while (v === 0) v = Math.random();
-  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
-}
+// Note: this used to also expose connectLiveFeed(), which animated the
+// watchlist/marquee every second via a client-side random-walk ("tick")
+// regardless of whether the real market was even open — on a weekend with
+// Tokyo closed, prices still looked like they were moving live, which was
+// misleading (see app.js's refreshWatchlistQuotes for the replacement:
+// it shows only the latest *actually fetched* close — real Yahoo Finance
+// data when reachable, the static build's simulated daily close
+// otherwise — refreshed occasionally rather than animated).
