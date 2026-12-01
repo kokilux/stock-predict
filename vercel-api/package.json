@@ -1,0 +1,6 @@
+{
+  "name": "stock-predict-live-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Vercel serverless function that fetches REAL daily OHLCV history from Yahoo Finance's public chart endpoint for a small set of tickers (watchlist / currently-selected ticker only, by design — see /home/user/stock-predict/vercel-api/README.md), caches it in Supabase (via direct PostgREST fetch calls, no SDK dependency) for a short TTL to stay polite to the unofficial API, and serves it with permissive CORS so the dashboard (GitHub Pages or the dev sandbox) can call it cross-origin."
+}
