@@ -405,7 +405,16 @@ def api_ticker_intraday(ticker: str, interval: str = "5m"):
 
 
 # ---------------------------------------------------------------------------
-# WebSocket: live (simulated) tick feed for a watchlist
+# WebSocket: simulated per-second tick feed for a watchlist.
+#
+# NOTE: as of frontend/app.js's refreshWatchlistQuotes(), the dashboard no
+# longer calls this endpoint. It animated prices every second regardless of
+# whether the real market was open, which was misleading (prices appeared
+# to move live even on weekends/holidays with the Tokyo Stock Exchange
+# closed). The frontend now shows only actually-fetched daily closes,
+# refreshed occasionally — see api.js/app.js. Left in place only in case a
+# future real-time-quote integration wants a WS transport to build on; it
+# is not wired up to anything in the UI anymore.
 # ---------------------------------------------------------------------------
 class _Sub(BaseModel):
     tickers: List[str]

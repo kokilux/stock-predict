@@ -5,7 +5,6 @@
 const state = {
   ticker: null,
   watchlist: [],
-  ws: null,
   lastTickerDetail: null,
   strategy: null,
   strategies: [],
@@ -272,7 +271,7 @@ async function loadScreener() {
       // candidates first, same order as the screener list above)
       state.watchlist = sortedRows.slice(0, 6).map((r) => r.ticker);
       renderWatchlistShell();
-      connectWS();
+      refreshWatchlistQuotes();
       selectTicker(sortedRows[0].ticker);
     }
   } catch (e) {
@@ -433,7 +432,11 @@ async function selectTicker(ticker) {
     document.getElementById("ticker-meta").textContent =
       `${data.sector || ""}  |  AIスコア ${data.score.total}  |  RSI ${data.score.rsi_value}  |  ${data.score.trend_up ? "上昇トレンド" : "下降/横ばい"}`;
     const last = data.candles[data.candles.length - 1];
-    document.getElementById("ticker-price").textContent = last.c.toLocaleString();
+    const prevForHeader = data.candles.length > 1 ? data.candles[data.candles.length - 2].c : last.c;
+    const headerChangePct = prevForHeader ? ((last.c - prevForHeader) / prevForHeader) * 100 : 0;
+    const priceEl = document.getElementById("ticker-price");
+    priceEl.textContent = last.c.toLocaleString();
+    priceEl.className = "ticker-price " + (headerChangePct >= 0 ? "up" : "down");
     renderStrategyResultBar(data);
     renderActionCallout(data, last.c);
     updateDataModeFooter(data.data_mode);
@@ -442,7 +445,16 @@ async function selectTicker(ticker) {
       state.watchlist.unshift(ticker);
       state.watchlist = state.watchlist.slice(0, 8);
       renderWatchlistShell();
-      sendWatchlist();
+      refreshWatchlistQuotes();
+    } else {
+      // Already-fetched detail for a watchlist ticker is the freshest data
+      // we have for it — reflect it immediately instead of waiting for the
+      // next periodic refresh.
+      const prevClose = data.candles.length > 1 ? data.candles[data.candles.length - 2].c : last.c;
+      const changePct = prevClose ? ((last.c - prevClose) / prevClose) * 100 : 0;
+      quoteState[ticker] = { price: last.c, change_pct: changePct, live: data.data_mode === "live" };
+      updateQuoteDOM(ticker);
+      renderMarquee();
     }
 
     await renderChartsForCurrentPeriod();
@@ -728,58 +740,83 @@ function drawMACD(macdArr, signalArr, histArr) {
 }
 
 // ---------------------------------------------------------------------
-// Live tick feed (real WebSocket in dynamic mode, client-side simulated
-// in static/GitHub-Pages mode) — see api.js for both implementations.
+// Watchlist / marquee prices — real data only, refreshed occasionally.
 // ---------------------------------------------------------------------
-function connectWS() {
+// This used to be a per-second simulated "tick" feed (random-walk jitter,
+// identical in spirit whether backed by a fake WebSocket or a client-side
+// timer) that kept the watchlist animating continuously, with no regard
+// for whether the real market was even open — on a weekend with the Tokyo
+// Stock Exchange closed, prices still looked like they were moving live.
+// That was misleading: it is now replaced with the latest *actually
+// fetched* daily close (real Yahoo Finance data when reachable, the
+// static build's simulated close otherwise — see data_mode on the
+// ticker-detail payload), refreshed every few minutes rather than
+// animated every second.
+const quoteState = {};
+
+async function refreshWatchlistQuotes() {
   const pill = document.getElementById("conn-status");
-  state.ws = API.connectLiveFeed(
-    (ticks) => updateTicks(ticks),
-    (status) => {
-      if (status === "ok") {
-        pill.textContent = API.isStatic ? "STATIC SIM FEED" : "LIVE SIM FEED";
-        pill.classList.add("ok");
-      } else {
-        pill.textContent = "RECONNECTING";
-        pill.classList.remove("ok");
+  if (!state.watchlist.length) return;
+  pill.textContent = "更新中…";
+  const strategy = state.strategy || "macd_bullish_cross";
+  await Promise.all(
+    state.watchlist.map(async (ticker) => {
+      try {
+        // Reuse the currently-selected ticker's already-fetched detail
+        // instead of fetching it again.
+        const data =
+          ticker === state.ticker && state.lastTickerDetail
+            ? state.lastTickerDetail
+            : await API.getTickerDetail(ticker, strategy);
+        const candles = data.candles;
+        if (!candles || !candles.length) return;
+        const last = candles[candles.length - 1];
+        const prev = candles.length > 1 ? candles[candles.length - 2] : last;
+        const changePct = prev.c ? ((last.c - prev.c) / prev.c) * 100 : 0;
+        quoteState[ticker] = { price: last.c, change_pct: changePct, live: data.data_mode === "live" };
+        updateQuoteDOM(ticker);
+      } catch (e) {
+        // leave whatever was last shown for this ticker
       }
-    }
+    })
   );
-}
-
-function sendWatchlist() {
-  if (state.ws) state.ws.send(state.watchlist);
-}
-
-const marqueeState = {};
-function updateTicks(ticks) {
-  ticks.forEach((tick) => {
-    marqueeState[tick.ticker] = tick;
-    const row = document.getElementById("wl-" + tick.ticker.replace(".", "_"));
-    if (row) {
-      const up = tick.change_pct >= 0;
-      row.querySelector(".wl-price").textContent = tick.price.toLocaleString();
-      const chg = row.querySelector(".wl-change");
-      chg.textContent = fmtPct(tick.change_pct);
-      chg.className = "wl-change " + (up ? "up" : "down");
-    }
-    if (state.ticker === tick.ticker) {
-      const priceEl = document.getElementById("ticker-price");
-      priceEl.textContent = tick.price.toLocaleString();
-      priceEl.className = "ticker-price " + (tick.change_pct >= 0 ? "up" : "down");
-    }
-  });
+  const anyLive = Object.values(quoteState).some((q) => q.live);
+  const stamp = new Date().toLocaleTimeString("ja-JP", { hour12: false });
+  pill.textContent = (anyLive ? "LIVE DAILY CLOSE" : "SIMULATED DAILY CLOSE") + " · " + stamp;
+  pill.classList.add("ok");
   renderMarquee();
+}
+
+function updateQuoteDOM(ticker) {
+  const q = quoteState[ticker];
+  if (!q) return;
+  const row = document.getElementById("wl-" + ticker.replace(".", "_"));
+  if (row) {
+    const up = q.change_pct >= 0;
+    row.querySelector(".wl-price").textContent = q.price.toLocaleString();
+    const chg = row.querySelector(".wl-change");
+    chg.textContent = fmtPct(q.change_pct);
+    chg.className = "wl-change " + (up ? "up" : "down");
+  }
 }
 
 function renderMarquee() {
   const el = document.getElementById("marquee");
-  const parts = Object.entries(marqueeState).map(([t, tick]) => {
-    const up = tick.change_pct >= 0;
-    return `<span>${t} <b>${tick.price.toLocaleString()}</b> <span class="${up ? "up" : "down"}">${fmtPct(tick.change_pct)}</span></span>`;
-  });
-  el.innerHTML = parts.join("") || parts.join("");
+  const parts = state.watchlist
+    .filter((t) => quoteState[t])
+    .map((t) => {
+      const q = quoteState[t];
+      const up = q.change_pct >= 0;
+      return `<span>${t} <b>${q.price.toLocaleString()}</b> <span class="${up ? "up" : "down"}">${fmtPct(q.change_pct)}</span></span>`;
+    });
+  el.innerHTML = parts.join("");
 }
+
+// Refresh every few minutes rather than per-second: the underlying data is
+// a daily close, so there is nothing new most of the time anyway — this
+// just picks up a real quote if an earlier attempt failed, or the next
+// trading day's close once one exists.
+setInterval(refreshWatchlistQuotes, 180000);
 
 // ---------------------------------------------------------------------
 // Boot
