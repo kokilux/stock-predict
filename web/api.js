@@ -54,9 +54,21 @@ async function fetchLiveDailyCandles(ticker) {
   }
 }
 
-// Overlays live daily candles (+ recomputed indicators) onto an otherwise
+// Overlays live daily candles (+ recomputed indicators AND the strategy's
+// signal/backtest — see Strategies in strategies.js) onto an otherwise
 // simulated ticker-detail payload. Mutates nothing on `data` unless the live
 // fetch actually succeeds; always returns a usable object either way.
+//
+// Why recompute the strategy too, not just the price: before this, only
+// `data.candles`/`data.indicators` were replaced with live data while
+// `data.strategy.active_signal`/`signals`/`backtest` stayed whatever the
+// static build's simulated price history had produced. That let the chart
+// show a real, moving price while the "本日買いシグナル" badge stayed
+// frozen on a condition evaluated against different (simulated) numbers —
+// i.e. the signal wasn't actually looking at the price on screen. Running
+// the same signal_fn + backtest engine (ported 1:1 from
+// backend/app/{strategies,backtest}.py) against the live candles keeps the
+// two consistent.
 async function withLiveDailyOverlay(ticker, data) {
   const liveCandles = await fetchLiveDailyCandles(ticker);
   if (!liveCandles) return data;
@@ -71,6 +83,35 @@ async function withLiveDailyOverlay(ticker, data) {
         ? closes[closes.length - 1] > data.indicators.sma50[data.indicators.sma50.length - 1]
         : data.score.trend_up,
   };
+
+  const strategyId = data.strategy && data.strategy.id;
+  const signalFn = strategyId && Strategies.SIGNAL_FNS[strategyId];
+  if (signalFn) {
+    const frame = Strategies.buildFrame(liveCandles);
+    const signal = signalFn(frame);
+    const cfg = {
+      stopLossPct: data.strategy.stop_loss_pct,
+      takeProfitPct: data.strategy.take_profit_pct,
+      horizonDays: data.strategy.horizon_days,
+      costBps: 10,
+    };
+    const { metrics, trades } = Strategies.runSignalBacktest(liveCandles, signal, cfg);
+    data.strategy.active_signal = signal.length ? signal[signal.length - 1] : false;
+    data.strategy.signals = {
+      entries: trades.map((t) => liveCandles[t.entryIdx].t),
+      exits: trades.map((t) => ({ t: liveCandles[t.exitIdx].t, win: t.win })),
+    };
+    data.strategy.backtest = {
+      sharpe: metrics.sharpe === null ? null : Math.round(metrics.sharpe * 1000) / 1000,
+      cagr: metrics.cagr === null ? null : Math.round(metrics.cagr * 100 * 100) / 100,
+      win_rate: metrics.win_rate === null ? null : Math.round(metrics.win_rate * 100 * 10) / 10,
+      max_drawdown: metrics.max_drawdown === null ? null : Math.round(metrics.max_drawdown * 100 * 10) / 10,
+      n_trades: metrics.n_trades,
+    };
+    const bh = Strategies.buyAndHoldReturn(liveCandles);
+    if (bh !== null) data.buy_and_hold_return_pct = Math.round(bh * 100 * 10) / 10;
+  }
+
   data.data_mode = "live";
   return data;
 }

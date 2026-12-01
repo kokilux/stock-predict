@@ -26,7 +26,7 @@ function updateDataModeFooter(dataMode) {
   const isLive = dataMode === "live";
   dot.classList.toggle("live", isLive);
   label.textContent = isLive
-    ? "LIVE MARKET DATA（Yahoo Finance経由・日足終値）（投資助言ではありません）"
+    ? "LIVE MARKET DATA（Yahoo Finance経由・日足終値、シグナル/バックテストも同データで再計算）（投資助言ではありません）"
     : "SIMULATED MARKET DATA（投資助言ではありません）";
 }
 
