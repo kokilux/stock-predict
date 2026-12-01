@@ -364,10 +364,11 @@ def build():
     if WEB_DIR.exists():
         shutil.rmtree(WEB_DIR)
     WEB_DIR.mkdir(parents=True)
-    # Relative symlink (not a copy) so the ~20MB generated dataset isn't
-    # duplicated in git; Vercel's git-based deploy clones the whole repo, so
-    # the symlink resolves fine once rootDirectory is set to web/.
-    (WEB_DIR / "data").symlink_to(Path("../docs/data"))
+    # A real copy, not a symlink: Vercel's static-file upload step does not
+    # follow symlinks that point outside the deployment's rootDirectory, so
+    # a symlinked web/data/ silently 404s in production (confirmed by
+    # deploying and testing both ways) even though it works locally.
+    shutil.copytree(DATA_DIR, WEB_DIR / "data")
     for name in ["styles.css", "app.js", "api.js", "indicators.js"]:
         shutil.copy(FRONTEND_DIR / name, WEB_DIR / name)
     # index.html: same static-mode config, but liveApiBase is left unset so
