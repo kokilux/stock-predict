@@ -326,7 +326,7 @@ def build():
         json.dump({"results": sample}, f, ensure_ascii=False)
 
     # --- copy + patch frontend (docs/ = GitHub Pages mirror) -------------
-    for name in ["index.html", "styles.css", "app.js", "api.js", "indicators.js"]:
+    for name in ["index.html", "styles.css", "app.js", "api.js", "indicators.js", "strategies.js"]:
         shutil.copy(FRONTEND_DIR / name, DOCS_DIR / name)
 
     build_time = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now))
@@ -369,7 +369,7 @@ def build():
     # a symlinked web/data/ silently 404s in production (confirmed by
     # deploying and testing both ways) even though it works locally.
     shutil.copytree(DATA_DIR, WEB_DIR / "data")
-    for name in ["styles.css", "app.js", "api.js", "indicators.js"]:
+    for name in ["styles.css", "app.js", "api.js", "indicators.js", "strategies.js"]:
         shutil.copy(FRONTEND_DIR / name, WEB_DIR / name)
     # index.html: same static-mode config, but liveApiBase is left unset so
     # api.js's default (same-origin, relative "/api/history") applies.
