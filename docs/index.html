@@ -140,20 +140,22 @@
 </main>
 
 <footer class="footer">
-  <span class="footer-dot">●</span>SIMULATED MARKET DATA (GitHub Pages 静的ビルド / ライブAPIなし)（投資助言ではありません）
+  <span class="footer-dot" id="footer-dot">●</span><span id="data-mode-label">SIMULATED MARKET DATA（投資助言ではありません）</span>
   <details class="info-disclosure" style="display:inline-block; margin-left:8px;">
     <summary>詳細・更新頻度</summary>
     <div class="info-disclosure-body">
-      このサンドボックスは Yahoo Finance 等の市場データAPIに到達できないため、
-      価格は <code>backtest_metrics.json</code>（本リポジトリの実バックテスト結果）由来のドリフト/ボラティリティで
-      生成した疑似データです。本番運用では <code>market_sim.py</code> を実データ取得に差し替えてください。
-      投資助言ではありません。
-      <span class="footer-refresh">⟲ 更新頻度: MARKET PULSE（左上ゲージ）30秒ごと / 戦略成績・AIスクリーナー60秒ごと再計算 / ウォッチリストの価格は1秒ごとに擬似ティック配信 / 個別銘柄チャート・バックテストは銘柄選択または戦略切替のタイミングで計算</span>
+      選択中銘柄とウォッチリストの日足終値は、取得できる場合は Yahoo Finance（非公式API、Vercel経由）
+      から取得した実際の価格データです。取得に失敗した場合は自動的に
+      <code>backtest_metrics.json</code> 由来のドリフト/ボラティリティで生成した疑似データにフォールバックします
+      （チャート右下に表示モードが出ます）。AIスクリーナー・戦略バックテスト・銘柄分足/時間足チャートは
+      引き続きシミュレーションです。投資助言ではありません。
+      <span class="footer-refresh">⟲ 更新頻度: MARKET PULSE（左上ゲージ）30秒ごと / 戦略成績・AIスクリーナー60秒ごと再計算 / ウォッチリストの価格は1秒ごとに擬似ティック配信（実データ取得時は実終値を起点に変動） / 個別銘柄チャート・バックテストは銘柄選択または戦略切替のタイミングで計算</span>
     </div>
   </details>
 </footer>
 
-<script>window.API_CONFIG = { static: true, dataBase: "./data" }; window.STATIC_BUILD_TIME = "2026-11-30 03:23 UTC";</script>
+<script src="indicators.js"></script>
+<script>window.API_CONFIG = { static: true, dataBase: "./data" }; window.STATIC_BUILD_TIME = "2026-12-01 20:55 UTC";</script>
 <script src="api.js"></script>
 <script src="app.js"></script>
 </body>
