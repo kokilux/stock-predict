@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>J.A.R.V.I.S. // STOCK-PREDICT TRADING CONSOLE</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="scanlines"></div>
+<div class="vignette"></div>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-ring"></div>
+    <div class="brand-text">
+      <span class="brand-title">J.A.R.V.I.S.</span>
+      <span class="brand-sub">STOCK-PREDICT TRADING CONSOLE</span>
+    </div>
+  </div>
+  <div class="topbar-center" id="marquee-wrap">
+    <div class="marquee" id="marquee"></div>
+  </div>
+  <div class="topbar-right">
+    <div class="status-pill" id="conn-status"><span class="dot"></span>CONNECTING</div>
+    <div class="clock" id="clock">--:--:--</div>
+  </div>
+</header>
+
+<main class="grid">
+
+  <!-- STRATEGY SELECTOR: full width, spans all 3 columns -->
+  <section class="panel strategy-bar-panel">
+    <div class="panel-title">投資戦略セレクター <span class="hint">// BACKTESTED STRATEGY ARRAY — 詳細は STRATEGIES.md</span></div>
+    <details class="verdict-note info-disclosure">
+      <summary>判定基準について（RECOMMENDED / CONDITIONAL / NOT REC. / LOW DATA とは？ タップで詳細）</summary>
+      <div class="info-disclosure-body">
+        <b class="v-rec">RECOMMENDED</b> = 検証銘柄の30%以上で取引が発生し、かつ平均シャープレシオ&gt;0.2　/
+        <b class="v-cond">CONDITIONAL</b> = 平均シャープレシオ0〜0.2（プラスだがシグナル頻度が低い）　/
+        <b class="v-not">NOT REC.</b> = 平均シャープレシオがマイナス　/
+        <b class="v-low">LOW DATA</b> = 取引が発生した銘柄が30%未満でサンプル不足<br/>
+        すべて過去の疑似データによるバックテスト結果に基づく機械的な判定です。投資助言ではありません。
+      </div>
+    </details>
+    <div class="strategy-bar" id="strategy-bar"></div>
+  </section>
+
+  <!-- LEFT: market pulse + stats -->
+  <section class="panel left-panel">
+    <div class="panel-title">MARKET PULSE <span class="hint">// UNIVERSE AI SCAN</span></div>
+    <div class="gauge-wrap">
+      <canvas id="gauge" width="220" height="220"></canvas>
+      <div class="gauge-label">
+        <div class="gauge-value" id="gauge-value">--</div>
+        <div class="gauge-caption">AI MARKET SCORE</div>
+      </div>
+    </div>
+    <div class="regime-badge" id="regime-badge">NEUTRAL</div>
+
+    <div class="stat-row">
+      <div class="stat">
+        <div class="stat-label">スキャン銘柄数</div>
+        <div class="stat-value" id="stat-n">--</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">平均シャープレシオ</div>
+        <div class="stat-value" id="stat-sharpe">--</div>
+      </div>
+    </div>
+    <div class="stat-row">
+      <div class="stat">
+        <div class="stat-label">平均CAGR</div>
+        <div class="stat-value" id="stat-cagr">--</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">プラス比率</div>
+        <div class="stat-value" id="stat-pos">--</div>
+      </div>
+    </div>
+
+    <div class="panel-title" style="margin-top:18px;">WATCHLIST <span class="hint">// LIVE SIM</span></div>
+    <div id="watchlist" class="watchlist"></div>
+  </section>
+
+  <!-- CENTER: chart -->
+  <section class="panel center-panel">
+    <div class="center-header">
+      <div class="search-wrap">
+        <input id="search" type="text" placeholder="銘柄コード・銘柄名で検索... (例: 7203, トヨタ)" autocomplete="off" />
+        <div id="search-results" class="search-results"></div>
+      </div>
+      <div class="ticker-head" id="ticker-head">
+        <div class="ticker-name" id="ticker-name">銘柄を選択してください</div>
+        <div class="ticker-meta" id="ticker-meta">&nbsp;</div>
+      </div>
+      <div class="ticker-price" id="ticker-price">----</div>
+    </div>
+    <div class="strategy-result-bar" id="strategy-result-bar"></div>
+    <div class="action-callout" id="action-callout" style="display:none;"></div>
+
+    <div class="chart-period-switch" id="chart-period-switch">
+      <span class="cps-label">表示期間</span>
+      <button type="button" data-period="1m">1ヶ月</button>
+      <button type="button" data-period="3m">3ヶ月</button>
+      <button type="button" data-period="6m">6ヶ月</button>
+      <button type="button" data-period="1y">1年</button>
+      <button type="button" data-period="all" class="active">全期間</button>
+      <span class="cps-sep"></span>
+      <span class="cps-label">デイトレード</span>
+      <button type="button" class="cps-intraday" data-period="intraday_5m">当日（5分足）</button>
+      <button type="button" class="cps-intraday" data-period="intraday_1h">直近5日（1時間足）</button>
+    </div>
+
+    <div class="chart-area">
+      <canvas id="candles" height="340"></canvas>
+      <canvas id="rsi-chart" height="90"></canvas>
+      <canvas id="macd-chart" height="90"></canvas>
+    </div>
+    <div class="chart-legend-markers">
+      <span><i class="mk entry"></i>▲ 買いシグナル（エントリー）</span>
+      <span><i class="mk exit-win"></i>● 利益確定（勝ちトレード）</span>
+      <span><i class="mk exit-loss"></i>● 損切り（負けトレード）</span>
+      <span class="chart-help">点線 = 現在値 / 利確・損切りの目安ライン</span>
+    </div>
+
+    <div class="corner tl"></div><div class="corner tr"></div>
+    <div class="corner bl"></div><div class="corner br"></div>
+  </section>
+
+  <!-- RIGHT: AI screener -->
+  <section class="panel right-panel">
+    <div class="panel-title">AI スクリーナー <span class="hint" id="screener-strategy-hint">// TOP CONFIDENCE</span></div>
+    <div class="screener-updated" id="screener-updated">updated --</div>
+    <details class="screener-help info-disclosure">
+      <summary>この一覧の見方（タップで詳細）</summary>
+      <div class="info-disclosure-body">緑枠＝本日エントリー条件を満たした銘柄（上位に自動表示）。AIコンフィデンスはバックテスト成績×シグナル強度の目安で、将来の成績を保証するものではありません。</div>
+    </details>
+    <div class="screener-list" id="screener-list"></div>
+  </section>
+</main>
+
+<footer class="footer">
+  <span class="footer-dot" id="footer-dot">●</span><span id="data-mode-label">SIMULATED MARKET DATA（投資助言ではありません）</span>
+  <details class="info-disclosure" style="display:inline-block; margin-left:8px;">
+    <summary>詳細・更新頻度</summary>
+    <div class="info-disclosure-body">
+      選択中銘柄とウォッチリストの日足終値は、取得できる場合は Yahoo Finance（非公式API、Vercel経由）
+      から取得した実際の価格データです。取得に失敗した場合は自動的に
+      <code>backtest_metrics.json</code> 由来のドリフト/ボラティリティで生成した疑似データにフォールバックします
+      （チャート右下に表示モードが出ます）。AIスクリーナー・戦略バックテスト・銘柄分足/時間足チャートは
+      引き続きシミュレーションです。投資助言ではありません。
+      <span class="footer-refresh">⟲ 更新頻度: MARKET PULSE（左上ゲージ）30秒ごと / 戦略成績・AIスクリーナー60秒ごと再計算 / ウォッチリストの価格は1秒ごとに擬似ティック配信（実データ取得時は実終値を起点に変動） / 個別銘柄チャート・バックテストは銘柄選択または戦略切替のタイミングで計算</span>
+    </div>
+  </details>
+</footer>
+
+<script src="indicators.js"></script>
+<script>window.API_CONFIG = { static: true, dataBase: "./data" }; window.STATIC_BUILD_TIME = "2026-12-01 21:47 UTC";</script>
+<script src="api.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
