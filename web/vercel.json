@@ -1,0 +1,13 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron-refresh",
+      "schedule": "0 8 * * 1-5"
+    }
+  ],
+  "functions": {
+    "api/cron-refresh.js": {
+      "maxDuration": 60
+    }
+  }
+}

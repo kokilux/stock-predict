@@ -35,69 +35,85 @@ AIStockPred.ipynb ── LSTM/PyTorch による価格予測の実験ノート（
 ## 2. J.A.R.V.I.S. トレーディングダッシュボード
 
 ```
-backend/        FastAPI バックエンド（スクリーニング/スコアリング/バックテストAPI + WebSocket）
+backend/        FastAPI バックエンド（実データキャッシュの読み取り専用プロキシAPI）
   app/
     indicators.py   SMA/EMA/RSI/MACD/ボリンジャーバンド（テスト済み）
     scoring.py       モメンタム・トレンド・出来高スコアリング（kabu.ipynbから抽出・修正）
     backtest.py      シグナル駆動バックテストエンジン（取引コスト込み、ノンオーバーラップ）
     strategies.py    6つの具体的な売買戦略の定義（詳細は STRATEGIES.md）
     universe.py      data_j.xls からプライム市場銘柄一覧を読み込み
-    backtest_store.py backtest_metrics.json（実データ）の読み込みと市場サマリー
-    market_sim.py    価格シミュレーター（下記「重要な制約」を参照）
-    main.py          FastAPI アプリ本体（REST + WebSocket + 静的配信）
-  scripts/
-    strategy_report.py    全銘柄×全戦略のバックテスト比較レポート（STRATEGIES.md の再現用）
+    main.py          FastAPI アプリ本体（REST + 静的配信、Supabaseキャッシュへの読み取り専用プロキシ）
   tests/            pytest（29 tests, 指標・スコア・戦略シグナル・バックテストの数値検証）
 frontend/       依存ライブラリなしの Vanilla JS/Canvas 製 HUD ダッシュボード
-  api.js          データアクセス層（動的=FastAPI / 静的=GitHub Pages JSON を同じ関数で抽象化）
+  api.js          データアクセス層。market pulse / 戦略 / スクリーナー / 銘柄詳細 / 銘柄検索は
+                  すべてブラウザから直接 Supabase の実データキャッシュを読む（GitHub Pages・
+                  Vercel・ローカルで共通）
+vercel-api/     Node製サーバーレス関数（Vercelにデプロイ、実データ取得を担当）
+  api/history.js      選択中銘柄/ウォッチリストの当日終値をオンデマンドで取得
+  api/cron-refresh.js 毎営業日17時(JST)にYahoo Financeから約220銘柄分の実データを取得し、
+                      指標・6戦略のバックテスト・AIスクリーナー順位・市況指数を再計算して
+                      Supabaseに書き込む（vercel.json の Cron Jobs で起動）
 scripts/
-  build_static_site.py  frontend/ + backend/app/ のロジックから docs/ に静的サイトを書き出す
-docs/           `build_static_site.py` が生成する GitHub Pages 公開用の静的ビルド（コミット対象）
+  build_static_site.py  frontend/ + vercel-api/ から docs/ と web/ を書き出す
+docs/           GitHub Pages 公開用の静的ビルド（コミット対象、フロントエンドのみ）
+web/            Vercel 統合デプロイ用ビルド（フロントエンド + vercel-api のAPI、コミット対象）
 ```
 
-### 重要な制約: 価格は「シミュレーション」データ
+### データソース: すべて実データ(Yahoo Finance経由)、疑似/シミュレーションデータなし
 
-このサンドボックス環境は outbound 通信が `github.com` / `pypi.org` /
-`registry.npmjs.org` 等の許可リストに限定されており、Yahoo Finance
-（`yfinance` が使う `query1/2.finance.yahoo.com`）には到達できない。
-そのため `market_sim.py` は、**このリポジトリ内の実際のバックテスト結果
-(`backtest_metrics.json`)** から各銘柄のドリフト・ボラティリティを取り出し、
-それを元にした幾何ブラウン運動で疑似的な日足チャート・疑似ティックを
-生成している（銘柄ごとに決定論的なシードを使うため、セッション内では
-チャートが安定する）。
+このリポジトリのサンドボックス環境は outbound 通信が `github.com` /
+`pypi.org` / `registry.npmjs.org` 等の許可リストに限定されており、Yahoo
+Finance には到達できない。そのため以前はダッシュボードの価格データ
+（チャート・AIスクリーナー・戦略バックテストすべて）を `market_sim.py` の
+幾何ブラウン運動で生成した疑似データでまかなっていたが、現在はすべて廃止し、
+Vercel上で動く `vercel-api/api/cron-refresh.js` が実際にYahoo Financeへ
+アクセスして実データを取得・計算する構成に置き換えた:
 
-実運用でYahoo Finance等に接続できる環境にデプロイする場合は、
-`backend/app/market_sim.py` の `synthetic_ohlcv` / `next_tick` を
-`kabu.ipynb` の `DataProvider.fetch_history`（= 実際の `yfinance` 呼び出し）
-に差し替えるだけでよい。`indicators.py` / `scoring.py` / `backtest.py` は
-入力が `Open/High/Low/Close/Volume` の DataFrame である限り変更不要。
+1. `vercel-api/api/cron-refresh.js` が毎営業日17時(JST)頃、JPXプライム市場の
+   実サンプル約220銘柄（`vercel-api/universe.json`）それぞれについて
+   Yahoo Financeの日足OHLCV（過去2年分）を取得。
+2. 取得した実データから指標（RSI/MACD/ボリンジャーバンド/SMA）・AIスコア・
+   6戦略すべてのバックテスト・AIコンフィデンス・推奨戦略判定・市況指数
+   （MARKET PULSE）を計算。
+3. 結果をSupabaseの `stock_predict_*_cache` テーブルに書き込む。
+4. ダッシュボード（`frontend/api.js`）はブラウザから直接これらのテーブルを
+   読み取り専用キー(anon key, RLSで read-only)で読む。GitHub Pages・Vercel・
+   ローカルdevサーバーのどこから見ても同じ実データが表示される。
+5. 選択中銘柄だけは追加で `vercel-api/api/history.js` を叩き、スケジュール
+   更新後に確定した当日終値があればその場で上書き表示する
+   (`data_mode: "live"`)。
 
-ダッシュボードの UI にも同様の注意書きをフッターに常時表示している。
+バックエンド(`backend/app/main.py`)もこの同じSupabaseキャッシュを読む
+REST APIになっている(`httpx` 経由)。ただしフロントエンドは直接Supabaseを
+読むため、`main.py` を経由するのはこのAPIを直接叩く他のクライアント向け。
+このサンドボックス自体はSupabaseにも到達できないため、ここで
+`uvicorn` を起動してもこれらのエンドポイントは失敗する — それは想定通りで、
+実際にインターネットに到達できる環境で動かすためのバックエンドである。
+
+ダッシュボードの UI にも同様の説明をフッターに常時表示している。
 
 ### ダッシュボードの機能
 
-- **MARKET PULSE ゲージ**: `backtest_metrics.json` 全銘柄（1,607銘柄）の
-  平均シャープレシオ等から算出した「地合いスコア」と RISK-ON/NEUTRAL/RISK-OFF
-  判定。
-- **戦略バー（新機能）**: 上部に6つの戦略カード（MACDゴールデンクロス、
-  移動平均ゴールデンクロス、ボリンジャーバンド逆張り、トレンドフォロー、
-  出来高ブレイクアウト、RSI押し目買い）を表示し、各カードに集計シャープ
-  レシオ・CAGR・勝率・判定バッジ（推奨/条件付き/非推奨/判定不能）を表示。
-  クリックで戦略を切り替えると、スクリーナーとチャートが選択した戦略の
-  シグナル・バックテスト結果で再描画される。デフォルトは検証の結果
-  最も安定していた `macd_bullish_cross`（詳細は `STRATEGIES.md`）。
-- **AI スクリーナー**: 選択中の戦略のシグナル点灯状況とバックテスト成績
-  （シャープレシオ等）を合成した「AIコンフィデンス」でプライム銘柄を
-  ランキング。
-- **銘柄チャート**: ローソク足 + SMA20/50 + ボリンジャーバンド + RSI + MACD
-  に加え、選択中の戦略のエントリー/エグジット点をマーカー表示
+- **MARKET PULSE ゲージ**: 実データキャッシュの約220銘柄について、固定
+  サイクルのベースラインバックテスト（戦略非依存）から算出した平均
+  シャープレシオ等を使った「地合いスコア」と RISK-ON/NEUTRAL/RISK-OFF 判定。
+- **戦略バー**: 上部に6つの戦略カード（MACDゴールデンクロス、移動平均
+  ゴールデンクロス、ボリンジャーバンド逆張り、トレンドフォロー、出来高
+  ブレイクアウト、RSI押し目買い）を表示し、各カードに実データでの集計
+  シャープレシオ・CAGR・勝率・判定バッジ（推奨/条件付き/非推奨/判定不能）を
+  表示。クリックで戦略を切り替えると、スクリーナーとチャートが選択した
+  戦略のシグナル・バックテスト結果で再描画される。
+- **AI スクリーナー**: 選択中の戦略のシグナル点灯状況と実データでのバック
+  テスト成績（シャープレシオ等）を合成した「AIコンフィデンス」で実サンプル
+  銘柄をランキング。
+- **銘柄チャート**: 実際の日足ローソク足 + SMA20/50 + ボリンジャーバンド +
+  RSI + MACD に加え、選択中の戦略のエントリー/エグジット点をマーカー表示
   （すべて Canvas 手描画、外部チャートライブラリ非依存）。チャート下の
   「戦略結果バー」に、その銘柄でのバックテスト成績と Buy&Hold との比較を表示。
-- **検索**: 銘柄（コード／銘柄名／セクター）をインクリメンタル検索。
-- **ウォッチリスト + ライブティッカー**: 動的モードでは WebSocket
-  (`/ws/ticks`) で1秒ごとに疑似ティックを配信し、静的（GitHub Pages）モード
-  ではブラウザ内で同じ統計（年率ボラティリティ）を使ったランダムウォークを
-  クライアント側シミュレーションして同等の体験を提供する（`frontend/api.js`）。
+- **検索**: 実サンプル銘柄（コード／銘柄名／セクター）をインクリメンタル検索。
+- **ウォッチリスト**: 実際に取得できた最新の日足終値を数分おきに再取得して
+  表示(`frontend/app.js::refreshWatchlistQuotes`)。市場が閉まっている時間
+  帯に価格が動いているように見せる擬似ティックは廃止済み。
 
 ### 起動方法
 
@@ -107,6 +123,8 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 # ブラウザで http://localhost:8000 を開く
+# （frontend/api.js が直接Supabaseの実データキャッシュを読むため、
+#   このマシンにインターネット接続があればそのまま実データで動作する）
 ```
 
 ### テスト
@@ -117,56 +135,46 @@ source .venv/bin/activate
 python -m pytest tests/ -v
 ```
 
-### 戦略のバックテスト比較（再現方法）
+## 3. 静的ビルド (GitHub Pages / Vercel)
 
 ```bash
-cd backend
-source .venv/bin/activate
-python scripts/strategy_report.py
+python scripts/build_static_site.py
+# → docs/  (GitHub Pages用、フロントエンドのみ)
+# → web/   (Vercel統合デプロイ用、フロントエンド + vercel-api/api + vercel.json)
 ```
 
-6戦略すべてを全銘柄・500日分の疑似データでバックテストし、戦略ごとの
-平均シャープレシオ・CAGR・勝率・カバレッジ（十分な取引回数があった銘柄数）
-を一覧表示する。結果と採用判断は `STRATEGIES.md` にまとめてある。
+どちらのビルドも `frontend/api.js` がSupabaseの実データキャッシュを直接
+読むので、データの再生成は不要(もう `docs/data/*.json` のような事前計算
+JSONは生成しない)。このスクリプトが毎回やるのは、フロントエンドのファイル
+コピーと、`window.API_CONFIG`(GitHub Pagesは `liveApiBase` を明示的に
+Vercelの本番URLに向ける)の注入だけ。
 
-## 3. GitHub Pages 版（静的ビルド）
+実データ自体の更新は `vercel-api/api/cron-refresh.js` が
+Vercel Cron Jobs(`vercel.json`)経由で毎営業日自動実行する。手動で即時更新
+したい場合は `GET https://stock-predict-live-api.vercel.app/api/cron-refresh?secret=<CRON_SECRET>`
+を叩く(`CRON_SECRET` はVercelプロジェクトの環境変数)。
 
-FastAPI バックエンドは GitHub Pages では動かせないため、`docs/` に
-全戦略・全銘柄（サンプル220銘柄）分のスクリーナー/チャート/バックテスト結果を
-JSON として書き出した**静的ビルド**を用意している。`frontend/api.js` が
-`window.API_CONFIG.static` フラグを見て、同じ `app.js` のコードから
-「FastAPIを叩く」か「`docs/data/*.json` を読む」かを切り替える。
-ライブティッカーも、静的版では各銘柄の年率ボラティリティを使った
-擬似ランダムウォークをブラウザ内で生成することで、WebSocketなしで
-同等の体験を再現している。
+### 公開手順 (GitHub Pages)
 
-### ビルド方法
-
-```bash
-cd backend
-source .venv/bin/activate
-python ../scripts/build_static_site.py
-# → docs/ 以下に index.html, api.js, app.js, styles.css, data/*.json が生成される
-```
-
-### 公開手順
-
-1. 上記ビルドを実行し、`docs/` の変更をコミット・プッシュする。
+1. `docs/` の変更をコミット・プッシュする。
 2. GitHub リポジトリの Settings → Pages で、Source を
    "Deploy from a branch"、Branch を対象ブランチ（マージ後は `master`）の
    `/docs` フォルダに設定する。
 3. 数分後に `https://<owner>.github.io/<repo>/` でダッシュボードが閲覧できる。
 
-静的版は定点スナップショットであり、裏側でデータが自動更新されるわけでは
-ない（動的版はキャッシュを60秒ごとに再計算する）。最新の戦略評価を反映した
-い場合は `build_static_site.py` を再実行して `docs/` を更新・再コミットする。
+### 公開手順 (Vercel)
+
+`stock-predict-live-api` プロジェクト(rootDirectory: `web/`)が本リポジトリに
+Git連携済みで、`master` へのマージで自動デプロイされる
+(`https://stock-predict-live-api.vercel.app/`)。
 
 ## 4. 今後の拡張ポイント
 
 - `ACCURACY.md` の施策（ウォークフォワード検証、取引コストモデルの精緻化、
   特徴量追加、Triple-Barrier ラベリング、MLアンサンブル等）を
   `backend/app/` のエンジンに順次実装する。
-- `market_sim.py` を実データソース（`yfinance` や証券会社API）に差し替え、
-  本番の取引時間中は WebSocket で真のティックを配信する。
+- 実データのユニバースを約220銘柄からJPXプライム全銘柄に拡大する
+  （Vercel Cron Jobsの実行時間制限・Yahoo Financeの非公式APIへの負荷が
+  ボトルネック）。
 - `IMPROVEMENTS.md` に挙げた既存スクリプトの不具合（出力ディレクトリ未作成、
   例外の握りつぶし、RSI計算の不整合など）を修正する。
