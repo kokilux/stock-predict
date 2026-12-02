@@ -13,20 +13,23 @@ const state = {
 };
 
 // ---------------------------------------------------------------------
-// Live/simulated data-mode indicator (footer)
+// Data-mode indicator (footer)
 // ---------------------------------------------------------------------
-// Reflects whether the currently selected ticker's price/chart came from
-// the real Yahoo Finance feed (via vercel-api) or the simulated fallback —
-// see API.getTickerDetail / withLiveDailyOverlay in api.js.
+// All data is real (Yahoo Finance via the daily scheduled cache — see
+// api.js's module docstring); this just distinguishes whether the
+// currently selected ticker's chart/signal additionally picked up a
+// same-day close via the on-demand overlay ("live") or is still showing
+// the last scheduled refresh ("cached-real") — see API.getTickerDetail /
+// withLiveDailyOverlay in api.js.
 function updateDataModeFooter(dataMode) {
   const dot = document.getElementById("footer-dot");
   const label = document.getElementById("data-mode-label");
   if (!dot || !label) return;
   const isLive = dataMode === "live";
-  dot.classList.toggle("live", isLive);
+  dot.classList.add("live");
   label.textContent = isLive
-    ? "LIVE MARKET DATA（Yahoo Finance経由・日足終値、シグナル/バックテストも同データで再計算）（投資助言ではありません）"
-    : "SIMULATED MARKET DATA（投資助言ではありません）";
+    ? "LIVE MARKET DATA（Yahoo Finance経由・本日終値、シグナル/バックテストも同データで再計算）（投資助言ではありません）"
+    : "REAL MARKET DATA（Yahoo Finance経由・前回スケジュール更新時点の終値）（投資助言ではありません）";
 }
 
 // ---------------------------------------------------------------------
@@ -330,11 +333,6 @@ document.addEventListener("click", (e) => {
 // with no non-trading-day gaps) — "1ヶ月" ≈ 21 trading days, etc.
 const CHART_PERIOD_DAYS = { "1m": 21, "3m": 63, "6m": 126, "1y": 252, all: Infinity };
 
-// Day-trading periods aren't a slice of the daily history at all — they map
-// to a separate, finer-grained (minute/hour) dataset fetched on demand from
-// API.getTickerIntraday(). See market_sim.py's synthetic_intraday_ohlcv.
-const INTRADAY_PERIODS = { intraday_5m: "5m", intraday_1h: "1h" };
-
 // Slices the full ticker-detail payload down to the tail window for the
 // currently selected period, without any extra network request — the API
 // already returns the full ~2-year history in one shot, so switching the
@@ -360,47 +358,15 @@ function sliceForPeriod(data, period) {
   };
 }
 
-// Small per-session cache so repeatedly toggling between intraday periods
-// (or resizing the window while one is active) doesn't refire a network
-// request every time — the data is deterministic/seeded anyway.
-const _intradayCache = {};
-
 // Draws all 3 charts for `state.lastTickerDetail` at the currently selected
 // `state.chartPeriod`. Entry/exit markers are matched to visible candles by
 // date inside drawCandles, so passing the strategy's full (unsliced) signal
 // list here is fine — any signal outside the visible window just won't
 // find a matching candle index and is skipped automatically.
-//
-// Day-trading periods (intraday_5m / intraday_1h) are NOT a slice of this
-// daily data — they fetch a separate minute/hour-resolution dataset. The
-// daily strategy's entry/exit signals and stop/target guide lines aren't
-// meaningful at that resolution, so they're omitted on intraday charts.
 async function renderChartsForCurrentPeriod() {
   const data = state.lastTickerDetail;
   if (!data) return;
   const period = state.chartPeriod;
-
-  const intradayInterval = INTRADAY_PERIODS[period];
-  if (intradayInterval) {
-    const cacheKey = `${data.ticker}:${intradayInterval}`;
-    let idata = _intradayCache[cacheKey];
-    if (!idata) {
-      try {
-        idata = await API.getTickerIntraday(data.ticker, intradayInterval);
-        _intradayCache[cacheKey] = idata;
-      } catch (e) {
-        console.error("intraday fetch failed", e);
-        return;
-      }
-    }
-    // Guard against a race: the user may have switched ticker/period again
-    // while this fetch was in flight.
-    if (state.chartPeriod !== period || state.lastTickerDetail !== data) return;
-    drawCandles(idata.candles, idata.indicators, null, null);
-    drawRSI(idata.indicators.rsi);
-    drawMACD(idata.indicators.macd, idata.indicators.macd_signal, idata.indicators.macd_hist);
-    return;
-  }
 
   const { candles, indicators } = sliceForPeriod(data, period);
   drawCandles(candles, indicators, data.strategy.signals, data.strategy);
@@ -462,7 +428,7 @@ async function selectTicker(ticker) {
     console.error("ticker load failed", e);
     document.getElementById("ticker-name").textContent = ticker;
     document.getElementById("ticker-meta").textContent = API.isStatic
-      ? "この銘柄は静的デモ版の収録対象外です（AIスクリーナー / ウォッチリストの銘柄をお試しください）"
+      ? "この銘柄は実データ収録対象（約220銘柄）外です（AIスクリーナー / ウォッチリストの銘柄をお試しください）"
       : "銘柄データの取得に失敗しました";
   }
 }
@@ -747,11 +713,11 @@ function drawMACD(macdArr, signalArr, histArr) {
 // timer) that kept the watchlist animating continuously, with no regard
 // for whether the real market was even open — on a weekend with the Tokyo
 // Stock Exchange closed, prices still looked like they were moving live.
-// That was misleading: it is now replaced with the latest *actually
-// fetched* daily close (real Yahoo Finance data when reachable, the
-// static build's simulated close otherwise — see data_mode on the
-// ticker-detail payload), refreshed every few minutes rather than
-// animated every second.
+// That was misleading: it is now replaced with the latest real daily close
+// from the Supabase cache (refreshed once a day — see api.js), optionally
+// refined by a same-day on-demand fetch (data_mode === "live" on the
+// ticker-detail payload), refreshed every few minutes rather than animated
+// every second.
 const quoteState = {};
 
 async function refreshWatchlistQuotes() {
@@ -782,7 +748,7 @@ async function refreshWatchlistQuotes() {
   );
   const anyLive = Object.values(quoteState).some((q) => q.live);
   const stamp = new Date().toLocaleTimeString("ja-JP", { hour12: false });
-  pill.textContent = (anyLive ? "LIVE DAILY CLOSE" : "SIMULATED DAILY CLOSE") + " · " + stamp;
+  pill.textContent = (anyLive ? "LIVE DAILY CLOSE" : "REAL DAILY CLOSE（キャッシュ）") + " · " + stamp;
   pill.classList.add("ok");
   renderMarquee();
 }

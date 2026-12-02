@@ -1,29 +1,59 @@
 # stock-predict live API (Vercel)
 
-A tiny, single-endpoint serverless function that fetches **real** daily
-OHLCV history for a stock ticker from Yahoo Finance's public (unofficial,
-no API key) chart endpoint, caches it briefly in Supabase, and serves it
-with permissive CORS.
+Node serverless functions that fetch **real** daily OHLCV data for Tokyo
+Stock Exchange tickers from Yahoo Finance's public (unofficial, no API key)
+chart endpoint, and cache it in Supabase for the dashboard to read.
 
-This exists because the rest of this repo's backend (`backend/app/`) runs
-inside a sandboxed environment whose outbound network access is restricted
-to a small host allow-list (github/npm/pypi) and cannot reach Yahoo Finance
-— so the FastAPI backend and the GitHub Pages static build both use
-synthetic/simulated price data (see `backend/app/market_sim.py`). Vercel
-has no such restriction, so this is where real-market-data fetching lives.
+This exists because the rest of this repo's backend (`backend/app/`) and
+this sandbox's Python tooling run inside an environment whose outbound
+network access is restricted to a small host allow-list (github/npm/pypi)
+and cannot reach Yahoo Finance. Vercel has no such restriction, so this is
+where all real-market-data fetching lives — for both the once-daily full
+screener refresh and the on-demand single-ticker lookup.
 
-## Scope (intentionally small)
+## Two endpoints
 
-By design this only serves **on-demand daily history for a single ticker
-per request** — meant to back a "live mode" toggle for the dashboard's
-watchlist and currently-selected ticker, *not* the 220-ticker AI screener
-or the per-strategy backtests, which remain synthetic. Fetching real data
-for the whole screener universe through an unofficial, unauthenticated API
-would be both slow and likely to get rate-limited/blocked.
+### `GET /api/cron-refresh` — the daily bulk refresh
 
-## Endpoint
+Fetches real daily OHLCV (last ~2 years) for every ticker in
+`universe.json` (a ~220-ticker sample of the JPX Prime market), computes
+indicators (RSI/MACD/Bollinger/SMA), the AI momentum score
+(`lib/scoring.js`), and all 6 strategies' backtests (`lib/strategies.js`) —
+1:1 ports of `backend/app/{indicators,scoring,strategies,backtest}.py` — and
+writes the results into Supabase:
 
-`GET /api/history?ticker=2440.T`
+- `stock_predict_ticker_cache` — one row per ticker: candles, indicators,
+  score, all 6 strategies' backtest/signals.
+- `stock_predict_screener_cache` — one row per strategy: AI-confidence-
+  ranked rows for the screener.
+- `stock_predict_strategies_cache` — the 6 strategy cards (aggregate
+  Sharpe/CAGR/win-rate, verdict, which one is "recommended").
+- `stock_predict_market_pulse_cache` — the aggregate RISK-ON/NEUTRAL/
+  RISK-OFF gauge, from each ticker's strategy-agnostic weekly baseline.
+- `stock_predict_universe_cache` — the ticker list itself (for search).
+- `stock_predict_refresh_log` — start/finish time and success/failure
+  counts for each run.
+
+This is the **only** place in the whole app that still does bulk,
+scheduled computation — `frontend/api.js` only ever reads these tables
+directly from the browser (anon key, RLS-restricted to `select`). There is
+no more synthetic/simulated data anywhere in the pipeline.
+
+Triggered automatically once a day on weekdays by Vercel Cron Jobs (see
+`vercel.json`: `0 8 * * 1-5`, i.e. 08:00 UTC / 17:00 JST, ~2h after the
+Tokyo Stock Exchange closes). Vercel signs that request with
+`Authorization: Bearer $CRON_SECRET`. It can also be triggered manually
+(e.g. right after a deploy, to seed the cache) via:
+
+```
+GET /api/cron-refresh?secret=<CRON_SECRET>
+```
+
+Runs up to `CONCURRENCY` (8) Yahoo Finance fetches in parallel; a full
+220-ticker refresh comfortably fits in the function's `maxDuration` (60s,
+see `vercel.json`).
+
+### `GET /api/history?ticker=2440.T` — on-demand single-ticker lookup
 
 ```json
 {
@@ -34,57 +64,47 @@ would be both slow and likely to get rate-limited/blocked.
 }
 ```
 
-- `candles` covers roughly the last 2 years of daily bars (whatever Yahoo's
-  `range=2y&interval=1d` returns for that ticker).
-- Technical indicators (RSI/MACD/SMA/Bollinger) are **not** computed here —
-  the frontend computes them client-side from `candles` using
-  `frontend/indicators.js`, so this function stays a thin, cacheable data
-  fetch with no duplicated indicator-math to keep in sync with the Python
-  version in `backend/app/indicators.py`.
+Used by `frontend/api.js`'s `withLiveDailyOverlay` to refine the currently
+selected ticker (and watchlist rows) with a same-day close the moment
+Yahoo has it, without waiting for the next scheduled `cron-refresh` run.
+Cached in `stock_predict_quote_cache` for 2 minutes to stay polite to the
+unofficial endpoint.
+
+Only daily bars are implemented — there is no intraday (5m/1h) data
+anywhere in this app; the day-trading period buttons that used to show
+simulated minute/hour bars were removed along with `market_sim.py`.
 
 ## Caching
 
-Responses are cached in the Supabase table `public.stock_predict_quote_cache`
-(`ticker text primary key, payload jsonb, fetched_at timestamptz`) for
-`CACHE_TTL_MS` (2 minutes) to avoid hammering Yahoo's unofficial endpoint on
-every dashboard poll/reload. The service-role key is used server-side only
-(never exposed to the browser) so it bypasses RLS to upsert the cache.
-
-Caching talks to Supabase's PostgREST HTTP API directly via the Node
-built-in `fetch` — there is **no `@supabase/supabase-js` dependency and no
-`package.json`/`npm install` step at all**. This is deliberate: Vercel's
-build container hit a reproducible npm bug
-(`npm error Cannot use 'in' operator to search for 'bundleDependencies' in {...}`,
-`BUILD_UTILS_SPAWN_1`) whenever this project's build tried to run
-`npm install` for any `package.json`, even a trivial one with zero
-dependencies. Dropping the dependency and the `package.json` entirely sidesteps
-the bug and also means the deployed function has a zero-length cold start
-install step.
+Both endpoints talk to Supabase's PostgREST HTTP API directly via the Node
+built-in `fetch` (see `lib/supabaseRest.js`) — there is **no
+`@supabase/supabase-js` dependency and no `package.json`/`npm install` step
+at all**. This is deliberate: Vercel's build container hit a reproducible
+npm bug (`npm error Cannot use 'in' operator to search for
+'bundleDependencies' in {...}`, `BUILD_UTILS_SPAWN_1`) whenever this
+project's build tried to run `npm install` for any `package.json`, even a
+trivial one with zero dependencies. Dropping the dependency and the
+`package.json` entirely sidesteps the bug.
 
 ## Environment variables (set in the Vercel project)
 
-- `SUPABASE_URL` — e.g. `https://osmmxfmzufaibuzlxhcq.supabase.co`
+- `SUPABASE_URL` — `https://osmmxfmzufaibuzlxhcq.supabase.co`
 - `SUPABASE_SERVICE_ROLE_KEY` — service role key for the same project
-  (server-side secret; never sent to the client)
+  (server-side secret; never sent to the client; bypasses RLS for writes)
+- `CRON_SECRET` — random secret Vercel Cron sends as a bearer token; also
+  accepted as `?secret=` for manual invocation
 
-## Deployment status (as of this writing)
+## Deployment
 
-- Project: `stock-predict-live-api` on Vercel (team
-  `kokiota2000-gmailcoms-projects`), **not** git-linked (the Vercel GitHub
-  App isn't installed/authorized for this account/repo yet), deployed via
-  direct file upload instead.
-- The function itself deploys and builds successfully
-  (`https://stock-predict-live-api.vercel.app/api/history?ticker=...`).
-- **Blocked on "Vercel Authentication" (Deployment Protection):** this
-  project has `ssoProtection: all_except_custom_domains`, which puts a
-  Vercel-login wall in front of *every* `*.vercel.app` URL for this
-  project — including the production one — so the public dashboard
-  frontend cannot call it yet. This setting isn't exposed through the
-  Vercel API/MCP connector used to build this, so it needs a one-time
-  manual fix in the Vercel dashboard:
-  Project → **Settings → Deployment Protection → Vercel Authentication**
-  → set to **Disabled** (or add a custom domain to the project, which is
-  exempt from this protection by design).
+Project `stock-predict-live-api` on Vercel (team
+`kokiota2000-gmailcoms-projects`), **Git-linked** to this repo
+(`rootDirectory: web`) — pushing to `master` auto-deploys. `web/` is
+generated by `scripts/build_static_site.py` from `frontend/` + this
+directory (`api/`, `lib/`, `universe.json`, `vercel.json`, `package.json`)
+and is committed so the Vercel build step (which is a no-op, `"true"`) has
+something to serve.
+
+Live at `https://stock-predict-live-api.vercel.app/`.
 
 ## Known limitations / caveats
 
@@ -94,7 +114,6 @@ install step.
   demo-quality data source, not a production-grade market data feed.
 - Quotes from this endpoint are typically delayed (~15-20 min), not true
   real-time ticks.
-- Only daily bars are implemented in this first pass (see the dashboard's
-  existing synthetic intraday 5m/1h periods, which remain simulated for
-  now — real intraday is a possible future extension since Yahoo's chart
-  endpoint also supports `interval=5m`/`1h` with shorter `range`).
+- The universe is intentionally capped at ~220 tickers (not the full 1,618
+  in `data_j.xls`) to keep the daily cron run fast and polite to the
+  unofficial API — see `universe.json`.
