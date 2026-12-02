@@ -49,9 +49,35 @@ Tokyo Stock Exchange closes). Vercel signs that request with
 GET /api/cron-refresh?secret=<CRON_SECRET>
 ```
 
-Runs up to `CONCURRENCY` (8) Yahoo Finance fetches in parallel; a full
-220-ticker refresh comfortably fits in the function's `maxDuration` (60s,
-see `vercel.json`).
+Runs up to `CONCURRENCY` (16) Yahoo Finance fetches in parallel. A plain
+call like the one above processes the whole universe and rebuilds every
+aggregate cache table in one request — this is what Vercel Cron itself
+always does, and it fits comfortably inside the function's `maxDuration`
+(60s, see `vercel.json`) thanks to a soft internal time budget
+(`TIME_BUDGET_MS`) that stops picking up new tickers (without losing
+whatever was already written) if a run is ever abnormally slow.
+
+If you're triggering this manually from a client with a short request
+timeout (e.g. an automation tool that gives up after ~20s — a full real
+network pass over 220 tickers routinely takes longer than that even though
+it's well inside the function's own 60s budget), seed the cache in small
+batches instead, each a separate fast request:
+
+```
+GET /api/cron-refresh?secret=<CRON_SECRET>&offset=0&limit=20
+GET /api/cron-refresh?secret=<CRON_SECRET>&offset=20&limit=20
+...
+GET /api/cron-refresh?secret=<CRON_SECRET>&offset=200&limit=20
+GET /api/cron-refresh?secret=<CRON_SECRET>&finalize=1
+```
+
+`offset`/`limit` fetch and cache only that slice of `universe.json` into
+`stock_predict_ticker_cache` (skipping the aggregate tables, since those
+would be wrong built from a partial universe). Once every ticker has been
+covered by some batch, `finalize=1` does a separate, Yahoo-free pass that
+rebuilds `stock_predict_screener_cache`, `stock_predict_strategies_cache`,
+and `stock_predict_market_pulse_cache` purely by reading back what's
+already in `stock_predict_ticker_cache` — fast enough for any client.
 
 ### `GET /api/history?ticker=2440.T` — on-demand single-ticker lookup
 

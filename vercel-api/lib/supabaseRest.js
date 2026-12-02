@@ -75,4 +75,22 @@ async function insert(table, row) {
   return rows && rows[0];
 }
 
-module.exports = { upsert, deleteNotIn, insert };
+// Reads every row of `table` (optionally a narrowed `columns` select list).
+// Used by cron-refresh's finalize mode to rebuild the aggregate cache
+// tables (screener/strategies/market-pulse) purely from whatever is
+// already sitting in stock_predict_ticker_cache, with no Yahoo calls --
+// fast enough to run inside tools with a short request timeout.
+async function selectAll(table, columns) {
+  const cfg = getConfig();
+  const cols = encodeURIComponent(columns || "*");
+  const resp = await fetch(`${cfg.url}/rest/v1/${table}?select=${cols}`, {
+    headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` },
+  });
+  if (!resp.ok) {
+    const text = await resp.text().catch(() => "");
+    throw new Error(`supabase select from ${table} failed: HTTP ${resp.status} ${text.slice(0, 300)}`);
+  }
+  return resp.json();
+}
+
+module.exports = { upsert, deleteNotIn, insert, selectAll };
