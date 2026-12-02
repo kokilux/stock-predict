@@ -21,8 +21,19 @@ const universe = require("../universe.json");
 
 const DEFAULT_STRATEGY = "macd_bullish_cross";
 const MIN_TRADES_FOR_AGGREGATE = 3;
-const CONCURRENCY = 8;
+const CONCURRENCY = 16;
 const RETRY_ATTEMPTS = 2;
+// Vercel's maxDuration for this function is 60s (vercel.json, the Hobby-
+// plan ceiling). A full real-network pass over ~220 tickers can occasionally
+// run long (Yahoo Finance latency/throttling varies), and if the function
+// gets killed mid-run NOTHING gets written — not even the tickers that had
+// already finished — because all the Supabase writes happen in one batch
+// at the very end. To make a slow run degrade gracefully instead of losing
+// a whole day's refresh, mapPool stops *starting* new ticker fetches once
+// this soft budget elapses, leaving the remaining time for the mapPool
+// calls already in flight to settle plus the final aggregate/write step.
+// Any tickers not reached in time simply get retried on tomorrow's run.
+const TIME_BUDGET_MS = 45000;
 
 const VERDICT_JA = {
   recommended: "推奨: 十分なカバレッジとプラスのリスク調整後リターン",
@@ -61,12 +72,18 @@ async function withRetry(fn, attempts) {
   throw lastErr;
 }
 
-// Processes `items` with up to `limit` in flight at once.
-async function mapPool(items, limit, worker) {
+// Processes `items` with up to `limit` in flight at once. If `deadline`
+// (a Date.now()-based ms timestamp) is passed and reached, stops picking up
+// *new* items — items already in flight still run to completion — and
+// simply never invokes `worker` on the rest; the caller can tell skipped
+// items apart from attempted ones by their absence from its own
+// success/failure bookkeeping.
+async function mapPool(items, limit, worker, deadline) {
   const results = new Array(items.length);
   let next = 0;
   async function runOne() {
     while (next < items.length) {
+      if (deadline && Date.now() >= deadline) return;
       const idx = next++;
       results[idx] = await worker(items[idx], idx);
     }
@@ -200,6 +217,7 @@ module.exports = async function handler(req, res) {
   }
 
   const startedAt = new Date().toISOString();
+  const deadline = Date.now() + TIME_BUDGET_MS;
   let logId = null;
   try {
     const logRow = await insert("stock_predict_refresh_log", { started_at: startedAt });
@@ -244,7 +262,7 @@ module.exports = async function handler(req, res) {
       failed.push(info.ticker);
       lastError = String((e && e.message) || e);
     }
-  });
+  }, deadline);
 
   // --- strategies.json-equivalent --------------------------------------
   const sampleSize = universe.length;
